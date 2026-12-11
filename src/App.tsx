@@ -7,6 +7,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { AdminLoginChoiceModal } from './components/AdminLoginChoiceModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MessagingShell } from './components/MessagingShell';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ToastContainer } from './components/ToastContainer';
 
 const AdminDashboard = lazy(() =>
@@ -63,6 +64,7 @@ function AppShell() {
       )}
 
       {user && isAdmin && <AdminLoginChoiceModal />}
+      <OfflineIndicator />
       <ToastContainer />
     </>
   );

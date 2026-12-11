@@ -4,6 +4,7 @@ import { ArrowRight, Check, Eye, EyeOff, LogOut, MailCheck, Moon, Sun } from 'lu
 import { checkIsAdmin, inboxApi } from '../lib/api';
 import { auth } from '../lib/firebase';
 import { useAppStore } from '../store/useAppStore';
+import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'login' | 'register' | 'forgot';
 
@@ -214,7 +215,8 @@ export function AuthScreen() {
         <div className="flex flex-col justify-between px-5 py-6 sm:px-10 lg:col-span-6 lg:px-16 lg:py-10">
           <div className="flex items-center justify-between">
             <span className="font-display text-xl font-bold tracking-tight lg:hidden">INBOX</span>
-            <div className="ml-auto">
+            <div className="ml-auto flex items-center gap-2">
+              <PWAInstallButton variant="compact" />
               <button
                 type="button"
                 onClick={toggleTheme}

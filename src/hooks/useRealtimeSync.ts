@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { OperationType, auth, db, handleFirestoreError } from '../lib/firebase';
 import { checkIsAdmin, fetchUserProfile, inboxApi, isRegistrationInFlight, tsToIso } from '../lib/api';
+import { playMessagePing, showBrowserNotification } from '../lib/notifications';
 import { useAppStore } from '../store/useAppStore';
 import type { ConversationSummary, GroupInviteItem, MessageItem, PeerUser } from '../types/inbox';
 
@@ -31,6 +32,7 @@ export function useRealtimeSync() {
   const setConversationMessages = useAppStore((s) => s.setConversationMessages);
   const setPresence = useAppStore((s) => s.setPresence);
   const setTyping = useAppStore((s) => s.setTyping);
+  const setActiveConversationId = useAppStore((s) => s.setActiveConversationId);
   const clearSession = useAppStore((s) => s.clearSession);
   const addToast = useAppStore((s) => s.addToast);
 
@@ -38,6 +40,35 @@ export function useRealtimeSync() {
   const typingCooldownRef = useRef<number>(0);
   const seenInviteIdsRef = useRef<Set<string>>(new Set());
   const invitesBootedRef = useRef(false);
+  const convBootedRef = useRef(false);
+  const prevConvStateRef = useRef<Map<string, { unreadCount: number; lastMessageAt: string }>>(new Map());
+
+  // 0. Handle notification click navigation (from Service Worker message or ?conv= query param)
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const convParam = params.get('conv');
+      if (convParam) {
+        setActiveConversationId(convParam);
+        params.delete('conv');
+        const nextUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // ignore URL errors
+    }
+
+    if (!('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_CONVERSATION' && typeof event.data.conversationId === 'string') {
+        setActiveConversationId(event.data.conversationId);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, [setActiveConversationId]);
 
   // 1. Auth Readiness Gate
   useEffect(() => {
@@ -255,13 +286,57 @@ export function useRealtimeSync() {
         });
 
         setConversations(list);
+
+        // Trigger real-time browser notifications for newly arrived unread messages
+        if (!convBootedRef.current) {
+          const initMap = new Map<string, { unreadCount: number; lastMessageAt: string }>();
+          for (const c of list) {
+            initMap.set(c.id, { unreadCount: c.unreadCount, lastMessageAt: c.lastMessageAt });
+          }
+          prevConvStateRef.current = initMap;
+          convBootedRef.current = true;
+        } else {
+          const currentActiveId = useAppStore.getState().activeConversationId;
+          const isTabFocused =
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible' &&
+            document.hasFocus();
+
+          const nextMap = new Map<string, { unreadCount: number; lastMessageAt: string }>();
+          for (const c of list) {
+            const prev = prevConvStateRef.current.get(c.id);
+            nextMap.set(c.id, { unreadCount: c.unreadCount, lastMessageAt: c.lastMessageAt });
+
+            const unreadIncreased = prev
+              ? c.unreadCount > prev.unreadCount
+              : c.unreadCount > 0;
+
+            if (unreadIncreased && (!isTabFocused || c.id !== currentActiveId)) {
+              const title = c.type === 'group' ? (c.title || 'Group Chat') : c.peer.displayName;
+              const body = c.lastMessagePreview || 'Sent you a message';
+              playMessagePing();
+              void showBrowserNotification({
+                title,
+                body,
+                tag: `conv-${c.id}`,
+                conversationId: c.id,
+                onSelectConversation: setActiveConversationId,
+              });
+            }
+          }
+          prevConvStateRef.current = nextMap;
+        }
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'conversations');
       }
     );
 
-    return unsub;
+    return () => {
+      unsub();
+      convBootedRef.current = false;
+      prevConvStateRef.current.clear();
+    };
   }, [authReady, user?.id]);
 
   // 4b. Live Group Invites Listener
@@ -305,6 +380,11 @@ export function useRealtimeSync() {
               addToast({
                 title: `${inv.inviterDisplayName} invited you to "${inv.groupTitle}"`,
                 variant: 'info',
+              });
+              void showBrowserNotification({
+                title: 'Group Invitation',
+                body: `${inv.inviterDisplayName} invited you to "${inv.groupTitle}"`,
+                tag: `invite-${inv.id}`,
               });
             }
           }
