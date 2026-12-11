@@ -1,0 +1,6 @@
+{
+  "name": "INBOX",
+  "description": "High-performance real-time private messaging platform with View Once media, instant sync, and role-protected administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

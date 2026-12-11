@@ -1,0 +1,403 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]{3,24}$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'man9000442@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveProfile() {
+      return exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isConvMember(convId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/conversations/$(convId)) &&
+        request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+    }
+
+    // Entity Validators
+    function isValidProfile(data) {
+      return data.keys().hasAll(['uid', 'username', 'displayName', 'status', 'isOnline', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'username', 'displayName', 'avatarUrl', 'status', 'isOnline', 'lastActiveAt', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        isValidUsername(data.username) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+        (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 512)) &&
+        data.status in ['active', 'suspended', 'deleted'] &&
+        data.isOnline is bool &&
+        data.lastActiveAt is timestamp &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameReservation(data) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['id', 'participantIds', 'createdBy', 'lastMessageAt', 'unreadCounts', 'typingUsers', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'participantIds', 'createdBy', 'lastMessageAt', 'lastMessagePreview', 'unreadCounts', 'typingUsers', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.participantIds is list && data.participantIds.size() == 2 &&
+        data.participantIds[0] is string && data.participantIds[1] is string &&
+        data.participantIds[0] != data.participantIds[1] &&
+        data.createdBy is string && data.createdBy.size() <= 128 &&
+        data.lastMessageAt is timestamp &&
+        (!('lastMessagePreview' in data) || data.lastMessagePreview == null || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 120)) &&
+        data.unreadCounts is map &&
+        data.typingUsers is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['id', 'conversationId', 'senderId', 'recipientId', 'messageType', 'isViewOnce', 'isUnsent', 'receiptStatus', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'senderId', 'recipientId', 'messageType', 'body',
+          'mediaId', 'mimeType', 'mediaKind', 'byteSize',
+          'isViewOnce', 'viewOnceStatus', 'firstOpenedAt', 'consumedBy', 'expiresAt',
+          'isUnsent', 'unsentAt', 'receiptStatus', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.conversationId) &&
+        data.senderId is string && data.senderId.size() <= 128 &&
+        data.recipientId is string && data.recipientId.size() <= 128 &&
+        data.messageType in ['text', 'image', 'video'] &&
+        (!('body' in data) || data.body == null || (data.body is string && data.body.size() <= 4000)) &&
+        (!('mediaId' in data) || data.mediaId == null || (data.mediaId is string && data.mediaId.size() <= 128)) &&
+        (!('mimeType' in data) || data.mimeType == null || (data.mimeType is string && data.mimeType.size() <= 64)) &&
+        (!('mediaKind' in data) || data.mediaKind == null || data.mediaKind in ['image', 'video']) &&
+        (!('byteSize' in data) || data.byteSize == null || (data.byteSize is int && data.byteSize > 0 && data.byteSize <= 52428800)) &&
+        data.isViewOnce is bool &&
+        (!('viewOnceStatus' in data) || data.viewOnceStatus == null || data.viewOnceStatus in ['unopened', 'opened', 'expired']) &&
+        (!('firstOpenedAt' in data) || data.firstOpenedAt == null || data.firstOpenedAt is timestamp) &&
+        (!('consumedBy' in data) || data.consumedBy == null || (data.consumedBy is string && data.consumedBy.size() <= 128)) &&
+        (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+        data.isUnsent is bool &&
+        (!('unsentAt' in data) || data.unsentAt == null || data.unsentAt is timestamp) &&
+        data.receiptStatus in ['sent', 'delivered', 'read'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUnsentArchive(data) {
+      return data.keys().hasAll(['originalMessageId', 'conversationId', 'senderId', 'recipientId', 'messageType', 'originalCreatedAt', 'unsendActorId', 'unsentAt']) &&
+        data.keys().hasOnly(['originalMessageId', 'conversationId', 'senderId', 'recipientId', 'messageType', 'originalBody', 'originalMediaId', 'originalMimeType', 'originalCreatedAt', 'unsendActorId', 'unsentAt']) &&
+        isValidId(data.originalMessageId) &&
+        isValidId(data.conversationId) &&
+        data.senderId is string && data.senderId.size() <= 128 &&
+        data.recipientId is string && data.recipientId.size() <= 128 &&
+        data.messageType in ['text', 'image', 'video'] &&
+        (!('originalBody' in data) || data.originalBody == null || (data.originalBody is string && data.originalBody.size() <= 4000)) &&
+        (!('originalMediaId' in data) || data.originalMediaId == null || (data.originalMediaId is string && data.originalMediaId.size() <= 128)) &&
+        (!('originalMimeType' in data) || data.originalMimeType == null || (data.originalMimeType is string && data.originalMimeType.size() <= 64)) &&
+        data.originalCreatedAt is timestamp &&
+        data.unsendActorId is string && data.unsendActorId.size() <= 128 &&
+        data.unsentAt is timestamp;
+    }
+
+    function isValidViewOnceRecord(data) {
+      return data.keys().hasAll(['messageId', 'conversationId', 'senderId', 'recipientId', 'mediaKind', 'status', 'expiresAt', 'createdAt']) &&
+        data.keys().hasOnly(['messageId', 'conversationId', 'senderId', 'recipientId', 'mediaKind', 'status', 'firstOpenedAt', 'expiresAt', 'createdAt']) &&
+        isValidId(data.messageId) &&
+        isValidId(data.conversationId) &&
+        data.senderId is string && data.senderId.size() <= 128 &&
+        data.recipientId is string && data.recipientId.size() <= 128 &&
+        data.mediaKind in ['image', 'video'] &&
+        data.status in ['unopened', 'opened', 'expired'] &&
+        (!('firstOpenedAt' in data) || data.firstOpenedAt == null || data.firstOpenedAt is timestamp) &&
+        data.expiresAt is timestamp &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'reporterId', 'reportedUserId', 'reason', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'reporterId', 'reportedUserId', 'conversationId', 'messageId', 'reason', 'status', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.reporterId is string && data.reporterId.size() <= 128 &&
+        data.reportedUserId is string && data.reportedUserId.size() <= 128 &&
+        (!('conversationId' in data) || data.conversationId == null || isValidId(data.conversationId)) &&
+        (!('messageId' in data) || data.messageId == null || isValidId(data.messageId)) &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 1000 &&
+        data.status in ['open', 'reviewed', 'resolved', 'dismissed'] &&
+        (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'adminId', 'adminUsername', 'action', 'targetType', 'targetId', 'reason', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'adminId', 'adminUsername', 'action', 'targetType', 'targetId', 'reason', 'metadata', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.adminId is string && data.adminId.size() <= 128 &&
+        data.adminUsername is string && data.adminUsername.size() <= 50 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
+        data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 64 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 260 &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 1000 &&
+        (!('metadata' in data) || data.metadata is map) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['viewOnceRetentionHours', 'maxUploadMb', 'allowRegistration', 'updatedAt']) &&
+        data.keys().hasOnly(['viewOnceRetentionHours', 'maxUploadMb', 'allowRegistration', 'updatedBy', 'updatedAt']) &&
+        data.viewOnceRetentionHours is int && data.viewOnceRetentionHours >= 1 && data.viewOnceRetentionHours <= 720 &&
+        data.maxUploadMb is int && data.maxUploadMb >= 1 && data.maxUploadMb <= 50 &&
+        data.allowRegistration is bool &&
+        (!('updatedBy' in data) || data.updatedBy == null || (data.updatedBy is string && data.updatedBy.size() <= 128)) &&
+        data.updatedAt is timestamp;
+    }
+
+    // 3. Collection Rules
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Admin role collection (server/console-managed; readable only by self or admin)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+    }
+
+    // Public profiles (No PII)
+    match /profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isAdmin() || isOwner(userId) || existing().status == 'active');
+      allow list: if isSignedIn() && (isAdmin() || existing().status == 'active');
+      allow create: if isOwner(userId) && isValidId(userId) && isValidProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/usernames/$(incoming().username));
+      allow update: if isSignedIn() && isValidId(userId) && isValidProfile(incoming()) && (
+        (isAdmin() && incoming().uid == existing().uid && incoming().username == existing().username && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time) ||
+        (isOwner(userId) &&
+          existing().status == 'active' &&
+          incoming().uid == existing().uid &&
+          incoming().username == existing().username &&
+          incoming().status == existing().status &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'isOnline', 'lastActiveAt', 'updatedAt']))
+      );
+    }
+
+    // Isolated PII profiles
+    match /profiles_private/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidId(userId) && isValidPrivateProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) && isValidId(userId) && isValidPrivateProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+    }
+
+    // Unique username reservations
+    match /usernames/{username} {
+      allow get: if isSignedIn() && isValidUsername(username);
+      allow create: if isSignedIn() && isValidUsername(username) && isValidUsernameReservation(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if isAdmin();
+    }
+
+    // Conversations
+    match /conversations/{convId} {
+      allow get: if isSignedIn() && isValidId(convId) && (isAdmin() || (request.auth.uid in existing().participantIds));
+      allow list: if isSignedIn() && (isAdmin() || (request.auth.uid in existing().participantIds));
+      allow create: if isSignedIn() && isValidId(convId) && isValidConversation(incoming()) &&
+        isActiveProfile() &&
+        request.auth.uid in incoming().participantIds &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(convId) && isValidConversation(incoming()) && (
+        isAdmin() ||
+        (isActiveProfile() &&
+          request.auth.uid in existing().participantIds &&
+          incoming().id == existing().id &&
+          incoming().participantIds == existing().participantIds &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageAt', 'lastMessagePreview', 'unreadCounts', 'typingUsers', 'updatedAt']))
+      );
+
+      // Messages Subcollection
+      match /messages/{msgId} {
+        allow get: if isSignedIn() && isValidId(convId) && isValidId(msgId) && (
+          isAdmin() ||
+          (isConvMember(convId) && existing().isUnsent == false)
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          (isConvMember(convId) && existing().isUnsent == false)
+        );
+        allow create: if isSignedIn() && isValidId(convId) && isValidId(msgId) &&
+          isValidMessage(incoming()) &&
+          isActiveProfile() &&
+          isConvMember(convId) &&
+          incoming().conversationId == convId &&
+          incoming().id == msgId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().isUnsent == false &&
+          incoming().createdAt == request.time;
+
+        allow update: if isSignedIn() && isValidId(convId) && isValidId(msgId) && isValidMessage(incoming()) && (
+          isAdmin() ||
+          (
+            isActiveProfile() &&
+            isConvMember(convId) &&
+            incoming().id == existing().id &&
+            incoming().conversationId == existing().conversationId &&
+            incoming().senderId == existing().senderId &&
+            incoming().recipientId == existing().recipientId &&
+            incoming().messageType == existing().messageType &&
+            incoming().createdAt == existing().createdAt &&
+            (
+              // Action 1: Recipient marks receipt delivered/read
+              (request.auth.uid == existing().recipientId &&
+                existing().isUnsent == false &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['receiptStatus'])) ||
+              // Action 2: Recipient atomically consumes View Once once (terminal state lock)
+              (request.auth.uid == existing().recipientId &&
+                existing().isUnsent == false &&
+                existing().isViewOnce == true &&
+                existing().viewOnceStatus == 'unopened' &&
+                incoming().viewOnceStatus == 'opened' &&
+                incoming().consumedBy == request.auth.uid &&
+                incoming().firstOpenedAt == request.time &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['viewOnceStatus', 'firstOpenedAt', 'consumedBy'])) ||
+              // Action 3: Sender atomically unsends & archives to unsent_archive
+              (request.auth.uid == existing().senderId &&
+                existing().isUnsent == false &&
+                incoming().isUnsent == true &&
+                incoming().body == null &&
+                incoming().mediaId == null &&
+                incoming().unsentAt == request.time &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['isUnsent', 'body', 'mediaId', 'unsentAt']) &&
+                existsAfter(/databases/$(database)/documents/unsent_archive/$(msgId)))
+            )
+          )
+        );
+      }
+    }
+
+    // Protected Admin-Only Unsent Archive
+    match /unsent_archive/{msgId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(msgId) && isValidUnsentArchive(incoming()) &&
+        isActiveProfile() &&
+        incoming().originalMessageId == msgId &&
+        incoming().senderId == request.auth.uid &&
+        incoming().unsendActorId == request.auth.uid &&
+        incoming().unsentAt == request.time;
+    }
+
+    // View Once Tracking Records
+    match /view_once_records/{msgId} {
+      allow get: if isSignedIn() && isValidId(msgId) && (isAdmin() || existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(msgId) && isValidViewOnceRecord(incoming()) &&
+        isActiveProfile() &&
+        incoming().messageId == msgId &&
+        incoming().senderId == request.auth.uid &&
+        incoming().status == 'unopened' &&
+        incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(msgId) && isValidViewOnceRecord(incoming()) && (
+        isAdmin() ||
+        (request.auth.uid == existing().recipientId &&
+          existing().status == 'unopened' &&
+          incoming().status == 'opened' &&
+          incoming().firstOpenedAt == request.time &&
+          incoming().messageId == existing().messageId &&
+          incoming().senderId == existing().senderId &&
+          incoming().recipientId == existing().recipientId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'firstOpenedAt']))
+      );
+    }
+
+    // Reports
+    match /reports/{reportId} {
+      allow get, list: if isAdmin();
+      allow create: if isSignedIn() && isValidId(reportId) && isValidReport(incoming()) &&
+        isActiveProfile() &&
+        incoming().id == reportId &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(reportId) && isValidReport(incoming()) &&
+        incoming().updatedAt == request.time;
+    }
+
+    // Immutable Admin Audit Logs
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().adminId == request.auth.uid &&
+        incoming().createdAt == request.time;
+    }
+
+    // Platform Settings
+    match /app_settings/{docId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(docId) && isValidSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+    }
+  }
+}

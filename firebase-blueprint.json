@@ -1,0 +1,209 @@
+{
+  "entities": {
+    "Profile": {
+      "title": "Profile",
+      "description": "Public user directory profile without PII",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "avatarUrl": { "type": "string", "maxLength": 512 },
+        "status": { "type": "string", "enum": ["active", "suspended", "deleted"] },
+        "isOnline": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "status", "isOnline", "lastActiveAt", "createdAt", "updatedAt"]
+    },
+    "PrivateProfile": {
+      "title": "PrivateProfile",
+      "description": "Isolated PII profile data accessible only to the owner and admins",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic unique username registry",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "One-to-one private messaging conversation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "lastMessagePreview": { "type": "string", "maxLength": 120 },
+        "unreadCounts": { "type": "object" },
+        "typingUsers": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participantIds", "createdBy", "lastMessageAt", "unreadCounts", "typingUsers", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Chat message inside a conversation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "messageType": { "type": "string", "enum": ["text", "image", "video"] },
+        "body": { "type": "string", "maxLength": 4000 },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "mimeType": { "type": "string", "maxLength": 64 },
+        "mediaKind": { "type": "string", "enum": ["image", "video"] },
+        "byteSize": { "type": "integer" },
+        "isViewOnce": { "type": "boolean" },
+        "viewOnceStatus": { "type": "string", "enum": ["unopened", "opened", "expired"] },
+        "firstOpenedAt": { "type": "string", "format": "date-time" },
+        "consumedBy": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "isUnsent": { "type": "boolean" },
+        "unsentAt": { "type": "string", "format": "date-time" },
+        "receiptStatus": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "senderId", "recipientId", "messageType", "isViewOnce", "isUnsent", "receiptStatus", "createdAt"]
+    },
+    "UnsentArchive": {
+      "title": "UnsentArchive",
+      "description": "Protected archive of unsent messages accessible only to administrators",
+      "type": "object",
+      "properties": {
+        "originalMessageId": { "type": "string", "maxLength": 128 },
+        "conversationId": { "type": "string", "maxLength": 260 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "messageType": { "type": "string", "enum": ["text", "image", "video"] },
+        "originalBody": { "type": "string", "maxLength": 4000 },
+        "originalMediaId": { "type": "string", "maxLength": 128 },
+        "originalMimeType": { "type": "string", "maxLength": 64 },
+        "originalCreatedAt": { "type": "string", "format": "date-time" },
+        "unsendActorId": { "type": "string", "maxLength": 128 },
+        "unsentAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["originalMessageId", "conversationId", "senderId", "recipientId", "messageType", "originalCreatedAt", "unsendActorId", "unsentAt"]
+    },
+    "ViewOnceRecord": {
+      "title": "ViewOnceRecord",
+      "description": "View Once tracking record",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "maxLength": 128 },
+        "conversationId": { "type": "string", "maxLength": 260 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "mediaKind": { "type": "string", "enum": ["image", "video"] },
+        "status": { "type": "string", "enum": ["unopened", "opened", "expired"] },
+        "firstOpenedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "conversationId", "senderId", "recipientId", "mediaKind", "status", "expiresAt", "createdAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Abuse report submitted by a user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "reportedUserId": { "type": "string", "maxLength": 128 },
+        "conversationId": { "type": "string", "maxLength": 260 },
+        "messageId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterId", "reportedUserId", "reason", "status", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable administrative audit log entry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "adminId": { "type": "string", "maxLength": 128 },
+        "adminUsername": { "type": "string", "maxLength": 50 },
+        "action": { "type": "string", "maxLength": 64 },
+        "targetType": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 260 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "adminId", "action", "targetType", "targetId", "reason", "createdAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Global platform configuration",
+      "type": "object",
+      "properties": {
+        "viewOnceRetentionHours": { "type": "integer" },
+        "maxUploadMb": { "type": "integer" },
+        "allowRegistration": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["viewOnceRetentionHours", "maxUploadMb", "allowRegistration", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/Profile" },
+      "description": "Public user directory profiles"
+    },
+    "/profiles_private/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateProfile" },
+      "description": "PII user records isolated to owner and admins"
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique username reservation registry"
+    },
+    "/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-to-1 conversations"
+    },
+    "/conversations/{convId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Conversation messages subcollection"
+    },
+    "/unsent_archive/{msgId}": {
+      "schema": { "$ref": "#/entities/UnsentArchive" },
+      "description": "Protected admin-only archive of unsent messages"
+    },
+    "/view_once_records/{msgId}": {
+      "schema": { "$ref": "#/entities/ViewOnceRecord" },
+      "description": "View Once tracking records"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "User moderation reports"
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin audit log"
+    },
+    "/app_settings/{docId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Platform settings"
+    }
+  }
+}
