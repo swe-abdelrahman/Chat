@@ -1,9 +1,11 @@
 import {
   createUserWithEmailAndPassword,
   deleteUser,
+  getRedirectResult,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -32,6 +34,7 @@ import type {
   AdminUserRow,
   AppSettingsData,
   AuditLogRow,
+  GroupInviteItem,
   MessageItem,
   PeerUser,
   UnsentArchiveRow,
@@ -122,156 +125,298 @@ export async function fetchUserProfile(uid: string): Promise<UserProfile | null>
   }
 }
 
-// Client-side image compression before upload
+const CHUNK_BYTE_SIZE = 450_000;
+const MAX_SERVERLESS_MEDIA_BYTES = 14 * 1024 * 1024;
+const ALLOWED_MEDIA_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+]);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + step)));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function prepareAvatarFile(file: File): Promise<{ dataUrl: string; mimeType: 'image/webp' | 'image/jpeg' }> {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    throw new Error('Profile photo must be JPG, PNG, or WebP.');
+  }
+  const bitmap = await createImageBitmap(file);
+  try {
+    const maxDim = 320;
+    let width = bitmap.width;
+    let height = bitmap.height;
+    if (width > maxDim || height > maxDim) {
+      const scale = maxDim / Math.max(width, height);
+      width = Math.max(1, Math.round(width * scale));
+      height = Math.max(1, Math.round(height * scale));
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Unable to process avatar image');
+    ctx.drawImage(bitmap, 0, 0, width, height);
+
+    for (const quality of [0.82, 0.68, 0.52]) {
+      const dataUrl = canvas.toDataURL('image/webp', quality);
+      if (dataUrl.startsWith('data:image/webp') && dataUrl.length <= 450_000) {
+        return { dataUrl, mimeType: 'image/webp' };
+      }
+      const jpgUrl = canvas.toDataURL('image/jpeg', quality);
+      if (jpgUrl.length <= 450_000) {
+        return { dataUrl: jpgUrl, mimeType: 'image/jpeg' };
+      }
+    }
+    throw new Error('Avatar image is too large even after compression.');
+  } finally {
+    bitmap.close();
+  }
+}
+
+export async function fetchAvatarDataUrl(uid: string): Promise<string | null> {
+  if (!auth.currentUser) return null;
+  try {
+    const snap = await getDoc(doc(db, 'avatars', uid));
+    if (!snap.exists()) return null;
+    const dataUrl = snap.data().dataUrl;
+    return typeof dataUrl === 'string' ? dataUrl : null;
+  } catch {
+    return null;
+  }
+}
+
+function inferMediaMimeType(file: File): string {
+  const raw = (file.type || '').toLowerCase().trim();
+  if (raw === 'image/jpg') return 'image/jpeg';
+  if (raw === 'video/m4v' || raw === 'video/x-m4v') return 'video/mp4';
+  if (raw) return raw;
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+  if (name.endsWith('.png')) return 'image/png';
+  if (name.endsWith('.webp')) return 'image/webp';
+  if (name.endsWith('.mp4')) return 'video/mp4';
+  if (name.endsWith('.webm')) return 'video/webm';
+  if (name.endsWith('.mov')) return 'video/quicktime';
+  return '';
+}
+
+// Client-side image compression before serverless Firestore chunk upload
 export async function prepareMediaFile(file: File): Promise<{
   blob: Blob;
   mimeType: string;
+  mediaKind: 'image' | 'video';
 }> {
-  if (file.type.startsWith('image/') && file.type !== 'image/webp') {
+  const mimeType = inferMediaMimeType(file);
+  if (!ALLOWED_MEDIA_MIMES.has(mimeType)) {
+    throw new Error('Unsupported format. Allowed: JPG, PNG, WebP, MP4, WebM, MOV.');
+  }
+
+  if (mimeType.startsWith('image/')) {
     try {
       const bitmap = await createImageBitmap(file);
-      const maxDim = 1920;
+      const maxDim = 1600;
       let width = bitmap.width;
       let height = bitmap.height;
       if (width > maxDim || height > maxDim) {
         const scale = maxDim / Math.max(width, height);
-        width = Math.round(width * scale);
-        height = Math.round(height * scale);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
       }
-      if (file.size > 1_600_000 || bitmap.width > maxDim || bitmap.height > maxDim) {
+      if (file.size > 350_000 || bitmap.width > maxDim || bitmap.height > maxDim || mimeType !== 'image/webp') {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(bitmap, 0, 0, width, height);
-          const compressed = await new Promise<Blob | null>((resolve) =>
-            canvas.toBlob(resolve, 'image/webp', 0.86)
-          );
-          if (compressed && compressed.size < file.size) {
-            bitmap.close();
-            return { blob: compressed, mimeType: 'image/webp' };
+          for (const targetMime of ['image/webp', 'image/jpeg'] as const) {
+            for (const q of [0.84, 0.72]) {
+              const compressed = await new Promise<Blob | null>((resolve) =>
+                canvas.toBlob(resolve, targetMime, q)
+              );
+              const outMime = compressed?.type || targetMime;
+              if (
+                compressed &&
+                ALLOWED_MEDIA_MIMES.has(outMime) &&
+                (compressed.size < file.size || compressed.size <= 450_000)
+              ) {
+                bitmap.close();
+                return { blob: compressed, mimeType: outMime, mediaKind: 'image' };
+              }
+            }
           }
         }
       }
       bitmap.close();
-      return { blob: file, mimeType: file.type };
+      return { blob: file, mimeType, mediaKind: 'image' };
     } catch {
-      return { blob: file, mimeType: file.type };
+      return { blob: file, mimeType, mediaKind: 'image' };
     }
   }
-  return { blob: file, mimeType: file.type };
+
+  if (file.size > MAX_SERVERLESS_MEDIA_BYTES) {
+    throw new Error('Video must be 14 MB or smaller.');
+  }
+  return { blob: file, mimeType, mediaKind: 'video' };
 }
 
-export function uploadMediaWithProgress(
+export async function uploadMediaWithProgress(
   file: File,
+  context: { conversationId: string; recipientId: string },
   onProgress: (pct: number) => void,
   signal: AbortSignal
 ): Promise<{ uploadId: string; mimeType: string; mediaKind: 'image' | 'video'; byteSize: number }> {
-  return new Promise((resolve, reject) => {
-    const currentUser = auth.currentUser;
-    if (!currentUser) {
-      reject(new Error('Sign in required to upload media'));
-      return;
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Sign in required to upload media');
+  }
+  if (signal.aborted) {
+    throw new Error('Upload cancelled');
+  }
+
+  onProgress(5);
+  const prepared = await prepareMediaFile(file);
+  if (signal.aborted) throw new Error('Upload cancelled');
+
+  if (prepared.blob.size > MAX_SERVERLESS_MEDIA_BYTES) {
+    throw new Error('Media exceeds 14 MB limit after compression.');
+  }
+
+  const buffer = await prepared.blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  if (bytes.byteLength === 0) {
+    throw new Error('Empty media file.');
+  }
+
+  const chunkCount = Math.ceil(bytes.byteLength / CHUNK_BYTE_SIZE);
+  const mediaId = makeDocId();
+
+  try {
+    await setDoc(doc(db, 'media_assets', mediaId), {
+      id: mediaId,
+      conversationId: context.conversationId,
+      uploaderId: currentUser.uid,
+      recipientId: context.recipientId,
+      mimeType: prepared.mimeType,
+      mediaKind: prepared.mediaKind,
+      byteSize: bytes.byteLength,
+      chunkCount,
+      isViewOnce: false,
+      consumed: false,
+      isUnsent: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `media_assets/${mediaId}`);
+  }
+
+  for (let i = 0; i < chunkCount; i++) {
+    if (signal.aborted) {
+      throw new Error('Upload cancelled');
     }
+    const start = i * CHUNK_BYTE_SIZE;
+    const end = Math.min(bytes.byteLength, start + CHUNK_BYTE_SIZE);
+    const b64 = bytesToBase64(bytes.subarray(start, end));
+    try {
+      await setDoc(doc(db, 'media_assets', mediaId, 'chunks', String(i)), {
+        index: i,
+        data: b64,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `media_assets/${mediaId}/chunks/${i}`);
+    }
+    onProgress(Math.round(((i + 1) / chunkCount) * 100));
+  }
 
-    Promise.all([prepareMediaFile(file), currentUser.getIdToken()])
-      .then(([prepared, idToken]) => {
-        if (signal.aborted) {
-          reject(new Error('Upload cancelled'));
-          return;
-        }
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/media/firebase-upload');
-        xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
-        xhr.setRequestHeader('X-Mime-Type', prepared.mimeType);
-        xhr.setRequestHeader('Content-Type', prepared.mimeType);
-
-        xhr.upload.onprogress = (ev) => {
-          if (ev.lengthComputable) {
-            onProgress(Math.round((ev.loaded / ev.total) * 100));
-          }
-        };
-
-        const abortHandler = () => {
-          xhr.abort();
-          reject(new Error('Upload cancelled'));
-        };
-        signal.addEventListener('abort', abortHandler, { once: true });
-
-        xhr.onload = () => {
-          signal.removeEventListener('abort', abortHandler);
-          try {
-            const parsed = JSON.parse(xhr.responseText || '{}');
-            if (xhr.status >= 200 && xhr.status < 300) {
-              resolve({
-                uploadId: parsed.mediaId,
-                mimeType: parsed.mimeType,
-                mediaKind: parsed.mediaKind,
-                byteSize: parsed.byteSize,
-              });
-            } else {
-              reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
-            }
-          } catch {
-            reject(new Error('Invalid upload response'));
-          }
-        };
-
-        xhr.onerror = () => {
-          signal.removeEventListener('abort', abortHandler);
-          reject(new Error('Network error during upload'));
-        };
-
-        xhr.send(prepared.blob);
-      })
-      .catch(reject);
-  });
+  return {
+    uploadId: mediaId,
+    mimeType: prepared.mimeType,
+    mediaKind: prepared.mediaKind,
+    byteSize: bytes.byteLength,
+  };
 }
 
 export async function uploadAvatarFile(file: File): Promise<{ avatarUrl: string }> {
   const currentUser = auth.currentUser;
   if (!currentUser) throw new Error('Authentication required');
-  const [prepared, idToken] = await Promise.all([prepareMediaFile(file), currentUser.getIdToken()]);
-  const resp = await fetch('/api/profile/firebase-avatar', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'X-Mime-Type': prepared.mimeType,
-      'Content-Type': prepared.mimeType,
-    },
-    body: prepared.blob,
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(data?.error || 'Avatar upload failed');
+  const prepared = await prepareAvatarFile(file);
+  const avatarUrl = `fb-avatar://${currentUser.uid}?v=${Date.now()}`;
 
   try {
+    await setDoc(doc(db, 'avatars', currentUser.uid), {
+      uid: currentUser.uid,
+      dataUrl: prepared.dataUrl,
+      mimeType: prepared.mimeType,
+      updatedAt: serverTimestamp(),
+    });
     await updateDoc(doc(db, 'profiles', currentUser.uid), {
-      avatarUrl: data.avatarUrl,
+      avatarUrl,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `profiles/${currentUser.uid}`);
+    handleFirestoreError(err, OperationType.UPDATE, `avatars/${currentUser.uid}`);
   }
 
-  return data;
+  return { avatarUrl };
 }
 
-async function signMediaWithFirebaseToken(body: Record<string, unknown>): Promise<{ signedUrl: string }> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Authentication required');
-  const idToken = await currentUser.getIdToken();
-  const resp = await fetch('/api/media/firebase-sign', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(data?.error || 'Unable to sign media');
-  return data;
+async function loadMediaAssetObjectUrl(
+  mediaId: string
+): Promise<{ signedUrl: string; mimeType: string; mediaKind: 'image' | 'video' }> {
+  try {
+    const assetSnap = await getDoc(doc(db, 'media_assets', mediaId));
+    if (!assetSnap.exists()) {
+      throw new Error('Media is unavailable');
+    }
+    const asset = assetSnap.data();
+    const chunksSnap = await getDocs(collection(db, 'media_assets', mediaId, 'chunks'));
+    const parts = chunksSnap.docs
+      .map((d) => ({ index: Number(d.data().index), bytes: base64ToBytes(String(d.data().data)) }))
+      .sort((a, b) => a.index - b.index);
+
+    if (parts.length === 0) {
+      throw new Error('Media payload missing');
+    }
+
+    const totalLen = parts.reduce((sum, p) => sum + p.bytes.byteLength, 0);
+    const combined = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const p of parts) {
+      combined.set(p.bytes, offset);
+      offset += p.bytes.byteLength;
+    }
+
+    const blob = new Blob([combined], { type: asset.mimeType || 'application/octet-stream' });
+    return {
+      signedUrl: URL.createObjectURL(blob),
+      mimeType: asset.mimeType || 'image/webp',
+      mediaKind: asset.mediaKind === 'video' ? 'video' : 'image',
+    };
+  } catch (err) {
+    if (err instanceof Error && !err.message.toLowerCase().includes('permission')) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.GET, `media_assets/${mediaId}`);
+  }
 }
 
 function makeDocId(): string {
@@ -282,6 +427,19 @@ export const inboxApi = {
   async signInWithGoogle() {
     const cred = await signInWithPopup(auth, googleProvider);
     return cred.user;
+  },
+
+  async signInWithGoogleRedirect() {
+    await signInWithRedirect(auth, googleProvider);
+  },
+
+  async checkGoogleRedirectError(): Promise<unknown | null> {
+    try {
+      await getRedirectResult(auth);
+      return null;
+    } catch (err) {
+      return err;
+    }
   },
 
   async loginWithEmail(rawEmail: string, password: string): Promise<{ user: UserProfile; isAdmin: boolean }> {
@@ -568,6 +726,8 @@ export const inboxApi = {
 
       await setDoc(convRef, {
         id: convId,
+        type: 'direct',
+        title: null,
         participantIds: sorted,
         createdBy: myUid,
         lastMessageAt: serverTimestamp(),
@@ -583,6 +743,207 @@ export const inboxApi = {
     }
   },
 
+  async createGroupConversation(payload: {
+    title: string;
+    inviteeIds: string[];
+    senderProfile: UserProfile;
+  }): Promise<{ conversationId: string }> {
+    const myUid = auth.currentUser?.uid;
+    if (!myUid) throw new Error('Authentication required');
+    const title = payload.title.trim();
+    if (title.length < 1 || title.length > 60) {
+      throw new Error('Group name must be 1–60 characters.');
+    }
+    const uniqueInvitees = Array.from(new Set(payload.inviteeIds)).filter((id) => id && id !== myUid);
+    if (uniqueInvitees.length === 0) {
+      throw new Error('Select at least one person to invite.');
+    }
+    if (uniqueInvitees.length > 24) {
+      throw new Error('You can invite up to 24 people per group.');
+    }
+
+    const convId = makeDocId();
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'conversations', convId), {
+      id: convId,
+      type: 'group',
+      title,
+      participantIds: [myUid],
+      createdBy: myUid,
+      lastMessageAt: serverTimestamp(),
+      lastMessagePreview: `Group created · ${uniqueInvitees.length} invite${uniqueInvitees.length > 1 ? 's' : ''} sent`,
+      unreadCounts: { [myUid]: 0 },
+      typingUsers: { [myUid]: false },
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const inviteeId of uniqueInvitees) {
+      const inviteId = `${convId}_${inviteeId}`;
+      batch.set(doc(db, 'group_invites', inviteId), {
+        id: inviteId,
+        conversationId: convId,
+        groupTitle: title,
+        inviterId: myUid,
+        inviterUsername: payload.senderProfile.username,
+        inviterDisplayName: payload.senderProfile.displayName,
+        inviteeId,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+      return { conversationId: convId };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}`);
+    }
+  },
+
+  async sendGroupInvites(payload: {
+    conversationId: string;
+    groupTitle: string;
+    inviteeIds: string[];
+    senderProfile: UserProfile;
+  }): Promise<{ sentCount: number }> {
+    const myUid = auth.currentUser?.uid;
+    if (!myUid) throw new Error('Authentication required');
+    const uniqueInvitees = Array.from(new Set(payload.inviteeIds)).filter((id) => id && id !== myUid);
+    if (uniqueInvitees.length === 0) return { sentCount: 0 };
+
+    const batch = writeBatch(db);
+    let sentCount = 0;
+
+    try {
+      const existingSnaps = await Promise.all(
+        uniqueInvitees.map((id) => getDoc(doc(db, 'group_invites', `${payload.conversationId}_${id}`)))
+      );
+
+      for (let i = 0; i < uniqueInvitees.length; i++) {
+        const inviteeId = uniqueInvitees[i];
+        const inviteId = `${payload.conversationId}_${inviteeId}`;
+        const snap = existingSnaps[i];
+        if (!snap.exists()) {
+          batch.set(doc(db, 'group_invites', inviteId), {
+            id: inviteId,
+            conversationId: payload.conversationId,
+            groupTitle: payload.groupTitle,
+            inviterId: myUid,
+            inviterUsername: payload.senderProfile.username,
+            inviterDisplayName: payload.senderProfile.displayName,
+            inviteeId,
+            status: 'pending',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          sentCount += 1;
+        } else if (snap.data().status === 'declined') {
+          batch.update(doc(db, 'group_invites', inviteId), {
+            inviterId: myUid,
+            inviterUsername: payload.senderProfile.username,
+            inviterDisplayName: payload.senderProfile.displayName,
+            groupTitle: payload.groupTitle,
+            status: 'pending',
+            updatedAt: serverTimestamp(),
+          });
+          sentCount += 1;
+        }
+      }
+
+      if (sentCount > 0) {
+        await batch.commit();
+      }
+      return { sentCount };
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `group_invites/${payload.conversationId}`);
+    }
+  },
+
+  async respondToGroupInvite(invite: GroupInviteItem, accept: boolean): Promise<{ conversationId: string | null }> {
+    const myUid = auth.currentUser?.uid;
+    if (!myUid) throw new Error('Authentication required');
+
+    const inviteRef = doc(db, 'group_invites', invite.id);
+    if (!accept) {
+      try {
+        await updateDoc(inviteRef, {
+          status: 'declined',
+          updatedAt: serverTimestamp(),
+        });
+        return { conversationId: null };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `group_invites/${invite.id}`);
+      }
+    }
+
+    const convRef = doc(db, 'conversations', invite.conversationId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const [invSnap, convSnap] = await Promise.all([tx.get(inviteRef), tx.get(convRef)]);
+        if (!invSnap.exists()) throw new Error('Invite no longer exists.');
+        if (invSnap.data().status !== 'pending') {
+          throw new Error('This invitation was already handled.');
+        }
+        if (!convSnap.exists()) throw new Error('Group conversation no longer exists.');
+
+        const cData = convSnap.data();
+        const existingParticipants = Array.isArray(cData.participantIds) ? (cData.participantIds as string[]) : [];
+        if (existingParticipants.length >= 25) {
+          throw new Error('This group has reached its maximum size.');
+        }
+        const nextParticipants = existingParticipants.includes(myUid)
+          ? existingParticipants
+          : [...existingParticipants, myUid];
+
+        tx.update(inviteRef, {
+          status: 'accepted',
+          updatedAt: serverTimestamp(),
+        });
+
+        tx.update(convRef, {
+          participantIds: nextParticipants,
+          [`unreadCounts.${myUid}`]: 0,
+          [`typingUsers.${myUid}`]: false,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      return { conversationId: invite.conversationId };
+    } catch (err) {
+      if (err instanceof Error && !err.message.toLowerCase().includes('permission')) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.WRITE, `group_invites/${invite.id}`);
+    }
+  },
+
+  async leaveGroupConversation(conversationId: string): Promise<void> {
+    const myUid = auth.currentUser?.uid;
+    if (!myUid) throw new Error('Authentication required');
+    const convRef = doc(db, 'conversations', conversationId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(convRef);
+        if (!snap.exists()) return;
+        const cData = snap.data();
+        const existing = Array.isArray(cData.participantIds) ? (cData.participantIds as string[]) : [];
+        if (existing.length <= 1) {
+          throw new Error('You are the last member of this group.');
+        }
+        tx.update(convRef, {
+          participantIds: existing.filter((id) => id !== myUid),
+          updatedAt: serverTimestamp(),
+        });
+      });
+    } catch (err) {
+      if (err instanceof Error && !err.message.toLowerCase().includes('permission')) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.UPDATE, `conversations/${conversationId}`);
+    }
+  },
+
   async sendMessage(
     conversationId: string,
     recipientId: string,
@@ -590,6 +951,7 @@ export const inboxApi = {
       body?: string;
       media?: { uploadId: string; mimeType: string; mediaKind: 'image' | 'video'; byteSize: number } | null;
       isViewOnce?: boolean;
+      participantIds?: string[];
     }
   ): Promise<void> {
     const myUid = auth.currentUser?.uid;
@@ -639,7 +1001,10 @@ export const inboxApi = {
       createdAt: serverTimestamp(),
     });
 
-    if (isViewOnce && media) {
+    if (media && isViewOnce) {
+      batch.update(doc(db, 'media_assets', media.uploadId), {
+        isViewOnce: true,
+      });
       batch.set(doc(db, 'view_once_records', msgId), {
         messageId: msgId,
         conversationId,
@@ -653,13 +1018,23 @@ export const inboxApi = {
       });
     }
 
-    batch.update(doc(db, 'conversations', conversationId), {
+    const convUpdate: Record<string, unknown> = {
       lastMessageAt: serverTimestamp(),
       lastMessagePreview: preview,
-      [`unreadCounts.${recipientId}`]: increment(1),
       [`typingUsers.${myUid}`]: false,
       updatedAt: serverTimestamp(),
-    });
+    };
+
+    if (recipientId === 'group') {
+      const others = (payload.participantIds || []).filter((id) => id && id !== myUid);
+      for (const pid of others) {
+        convUpdate[`unreadCounts.${pid}`] = increment(1);
+      }
+    } else {
+      convUpdate[`unreadCounts.${recipientId}`] = increment(1);
+    }
+
+    batch.update(doc(db, 'conversations', conversationId), convUpdate);
 
     try {
       await batch.commit();
@@ -679,7 +1054,8 @@ export const inboxApi = {
     });
 
     for (const m of unreadMessages) {
-      if (m.recipientId === myUid && m.receiptStatus !== 'read') {
+      const isRecipient = m.recipientId === myUid || (m.recipientId === 'group' && m.senderId !== myUid);
+      if (isRecipient && m.receiptStatus !== 'read') {
         batch.update(doc(db, 'conversations', conversationId, 'messages', m.id), {
           receiptStatus: 'read',
         });
@@ -721,6 +1097,9 @@ export const inboxApi = {
         if (m.senderId !== myUid) throw new Error('Only the sender can unsend this message');
         if (m.isUnsent) return;
 
+        const assetRef = m.mediaId ? doc(db, 'media_assets', m.mediaId) : null;
+        const assetSnap = assetRef ? await tx.get(assetRef) : null;
+
         tx.set(archiveRef, {
           originalMessageId: messageId,
           conversationId,
@@ -741,6 +1120,10 @@ export const inboxApi = {
           mediaId: null,
           unsentAt: serverTimestamp(),
         });
+
+        if (assetRef && assetSnap?.exists()) {
+          tx.update(assetRef, { isUnsent: true });
+        }
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `conversations/${conversationId}/messages/${messageId}`);
@@ -757,8 +1140,18 @@ export const inboxApi = {
     const msgRef = doc(db, 'conversations', conversationId, 'messages', messageId);
     const voRef = doc(db, 'view_once_records', messageId);
 
-    let mimeType = 'image/webp';
-    let mediaKind: 'image' | 'video' = 'image';
+    const preSnap = await getDoc(msgRef);
+    if (!preSnap.exists()) throw new Error('Message not found');
+    const pre = preSnap.data();
+    if (pre.isUnsent) throw new Error('Message is no longer available');
+    if (!pre.isViewOnce) throw new Error('Not a View Once message');
+    if (pre.senderId === myUid || (pre.recipientId !== myUid && pre.recipientId !== 'group')) {
+      throw new Error('Only the recipient can open View Once media');
+    }
+    if (pre.viewOnceStatus !== 'unopened') throw new Error('This View Once media has already been opened');
+    if (!pre.mediaId) throw new Error('Media unavailable');
+
+    const loaded = await loadMediaAssetObjectUrl(pre.mediaId);
 
     try {
       await runTransaction(db, async (tx) => {
@@ -767,13 +1160,11 @@ export const inboxApi = {
         const m = snap.data();
         if (m.isUnsent) throw new Error('Message is no longer available');
         if (!m.isViewOnce) throw new Error('Not a View Once message');
-        if (m.recipientId !== myUid) throw new Error('Only the recipient can open View Once media');
         if (m.viewOnceStatus !== 'unopened') throw new Error('This View Once media has already been opened');
 
-        mimeType = m.mimeType || 'image/webp';
-        mediaKind = m.mediaKind === 'video' ? 'video' : 'image';
-
         const voSnap = await tx.get(voRef);
+        const assetRef = doc(db, 'media_assets', m.mediaId);
+        const assetSnap = await tx.get(assetRef);
 
         tx.update(msgRef, {
           viewOnceStatus: 'opened',
@@ -787,29 +1178,27 @@ export const inboxApi = {
             firstOpenedAt: serverTimestamp(),
           });
         }
+
+        if (assetSnap.exists()) {
+          tx.update(assetRef, {
+            consumed: true,
+          });
+        }
       });
     } catch (err) {
-      if (err instanceof Error && !err.message.includes('permission')) {
+      URL.revokeObjectURL(loaded.signedUrl);
+      if (err instanceof Error && !err.message.toLowerCase().includes('permission')) {
         throw err;
       }
       handleFirestoreError(err, OperationType.UPDATE, `conversations/${conversationId}/messages/${messageId}`);
     }
 
-    const { signedUrl } = await signMediaWithFirebaseToken({
-      convId: conversationId,
-      msgId: messageId,
-      purpose: 'view_once',
-    });
-
-    return { signedUrl, mimeType, mediaKind };
+    return loaded;
   },
 
-  async getSignedMediaUrl(conversationId: string, messageId: string): Promise<{ signedUrl: string }> {
-    return signMediaWithFirebaseToken({
-      convId: conversationId,
-      msgId: messageId,
-      purpose: 'chat',
-    });
+  async getSignedMediaUrl(mediaId: string): Promise<{ signedUrl: string }> {
+    const loaded = await loadMediaAssetObjectUrl(mediaId);
+    return { signedUrl: loaded.signedUrl };
   },
 
   async submitReport(payload: {
@@ -1124,7 +1513,7 @@ export const inboxApi = {
           let mediaUrl: string | null = null;
           if (mediaId) {
             try {
-              const signed = await signMediaWithFirebaseToken({ purpose: 'admin_inspect', mediaId });
+              const signed = await loadMediaAssetObjectUrl(mediaId);
               mediaUrl = signed.signedUrl;
             } catch {
               mediaUrl = null;
@@ -1229,10 +1618,7 @@ export const inboxApi = {
         await this.logAudit(adminUsername, 'inspect_unsent_message', 'unsent_archive', record.id, reason);
         let signedUrl: string | null = null;
         if (record.original_media_id) {
-          const signed = await signMediaWithFirebaseToken({
-            purpose: 'admin_inspect',
-            mediaId: record.original_media_id,
-          });
+          const signed = await loadMediaAssetObjectUrl(record.original_media_id);
           signedUrl = signed.signedUrl;
         }
         return {
@@ -1283,7 +1669,7 @@ export const inboxApi = {
         const msgData = msgSnap.exists() ? msgSnap.data() : null;
         const mediaId = msgData?.mediaId ?? null;
         if (!mediaId) throw new Error('Media has been unsent or removed');
-        const signed = await signMediaWithFirebaseToken({ purpose: 'admin_inspect', mediaId });
+        const signed = await loadMediaAssetObjectUrl(mediaId);
         return {
           signedUrl: signed.signedUrl,
           mimeType: msgData?.mimeType || 'image/webp',
@@ -1316,7 +1702,7 @@ export const inboxApi = {
           let previewUrl: string | null = null;
           if (!d.isViewOnce && !d.isUnsent && d.mediaId) {
             try {
-              const signed = await signMediaWithFirebaseToken({ purpose: 'admin_inspect', mediaId: d.mediaId });
+              const signed = await loadMediaAssetObjectUrl(d.mediaId);
               previewUrl = signed.signedUrl;
             } catch {
               previewUrl = null;

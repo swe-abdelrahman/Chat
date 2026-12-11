@@ -128,8 +128,11 @@ export function ChatView({ conversation, onBackMobile, sendTyping }: ChatViewPro
       uploading: true,
     });
 
+    const recipientId = conversation.type === 'group' ? 'group' : conversation.peer.id;
+
     uploadMediaWithProgress(
       file,
+      { conversationId: conversation.id, recipientId },
       (pct) => {
         setAttachment((prev) => (prev ? { ...prev, progress: pct } : prev));
       },
@@ -150,7 +153,7 @@ export function ChatView({ conversation, onBackMobile, sendTyping }: ChatViewPro
             ? {
                 ...prev,
                 uploading: false,
-                error: err instanceof Error ? err.message : 'Upload failed',
+                error: formatUserError(err, 'Upload failed'),
               }
             : prev
         );
@@ -183,10 +186,12 @@ export function ChatView({ conversation, onBackMobile, sendTyping }: ChatViewPro
     }
 
     try {
-      await inboxApi.sendMessage(conversation.id, conversation.peer.id, {
+      const recipientId = conversation.type === 'group' ? 'group' : conversation.peer.id;
+      await inboxApi.sendMessage(conversation.id, recipientId, {
         body: trimmed || undefined,
         media: attachment?.uploadData || undefined,
         isViewOnce: attachment?.uploadData ? isViewOnce : false,
+        participantIds: conversation.participants?.map((p) => p.id),
       });
 
       setText('');
@@ -465,7 +470,7 @@ export function ChatView({ conversation, onBackMobile, sendTyping }: ChatViewPro
             onChange={(e) => handleTypingChange(e.target.value)}
             placeholder={isViewOnce ? 'Optional caption for View Once...' : 'Message...'}
             maxLength={4000}
-            className="min-h-[44px] min-w-0 flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+            className="min-h-[44px] min-w-0 flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
           />
 
           <button
@@ -530,7 +535,15 @@ export function ChatView({ conversation, onBackMobile, sendTyping }: ChatViewPro
         </aside>
       )}
 
-      <MediaLightbox media={lightbox} onClose={() => setLightbox(null)} />
+      <MediaLightbox
+        media={lightbox}
+        onClose={() => {
+          if (lightbox?.isViewOnce && lightbox.url.startsWith('blob:')) {
+            URL.revokeObjectURL(lightbox.url);
+          }
+          setLightbox(null);
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(unsendTargetId)}

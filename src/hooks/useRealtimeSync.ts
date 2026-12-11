@@ -15,7 +15,7 @@ import {
 import { OperationType, auth, db, handleFirestoreError } from '../lib/firebase';
 import { checkIsAdmin, fetchUserProfile, inboxApi, isRegistrationInFlight, tsToIso } from '../lib/api';
 import { useAppStore } from '../store/useAppStore';
-import type { ConversationSummary, MessageItem, PeerUser } from '../types/inbox';
+import type { ConversationSummary, GroupInviteItem, MessageItem, PeerUser } from '../types/inbox';
 
 export function useRealtimeSync() {
   const authReady = useAppStore((s) => s.authReady);
@@ -27,6 +27,7 @@ export function useRealtimeSync() {
   const setSession = useAppStore((s) => s.setSession);
   const setPendingGoogleOnboarding = useAppStore((s) => s.setPendingGoogleOnboarding);
   const setConversations = useAppStore((s) => s.setConversations);
+  const setGroupInvites = useAppStore((s) => s.setGroupInvites);
   const setConversationMessages = useAppStore((s) => s.setConversationMessages);
   const setPresence = useAppStore((s) => s.setPresence);
   const setTyping = useAppStore((s) => s.setTyping);
@@ -35,6 +36,8 @@ export function useRealtimeSync() {
 
   const peerCacheRef = useRef<Map<string, PeerUser>>(new Map());
   const typingCooldownRef = useRef<number>(0);
+  const seenInviteIdsRef = useRef<Set<string>>(new Set());
+  const invitesBootedRef = useRef(false);
 
   // 1. Auth Readiness Gate
   useEffect(() => {
@@ -163,12 +166,14 @@ export function useRealtimeSync() {
 
         for (const d of docs) {
           const data = d.data();
-          const peerId = (data.participantIds as string[]).find((id) => id !== myUid);
-          if (peerId && !peerCacheRef.current.has(peerId)) {
-            missingPeerIds.add(peerId);
-          }
-          if (peerId && data.typingUsers) {
-            setTyping(d.id, peerId, Boolean(data.typingUsers[peerId]));
+          const pIds = (data.participantIds as string[]) || [];
+          for (const pid of pIds) {
+            if (pid && pid !== myUid && !peerCacheRef.current.has(pid)) {
+              missingPeerIds.add(pid);
+            }
+            if (pid && pid !== myUid && data.typingUsers) {
+              setTyping(d.id, pid, Boolean(data.typingUsers[pid]));
+            }
           }
         }
 
@@ -196,19 +201,52 @@ export function useRealtimeSync() {
           })
         );
 
+        const selfPeer: PeerUser = {
+          id: user.id,
+          username: user.username,
+          displayName: user.displayName,
+          avatarUrl: user.avatarUrl,
+          status: user.status,
+          isOnline: true,
+          lastSeenAt: new Date().toISOString(),
+        };
+
         const list: ConversationSummary[] = docs.map((docSnap) => {
           const d = docSnap.data();
-          const peerId = (d.participantIds as string[]).find((id) => id !== myUid) || '';
-          const peer = peerCacheRef.current.get(peerId) || {
-            id: peerId,
-            username: 'user',
-            displayName: 'INBOX User',
-            avatarUrl: null,
-            isOnline: false,
-            lastSeenAt: new Date().toISOString(),
-          };
+          const pIds = (d.participantIds as string[]) || [];
+          const convType: 'direct' | 'group' = d.type === 'group' ? 'group' : 'direct';
+          const otherIds = pIds.filter((id) => id !== myUid);
+          const participants: PeerUser[] = pIds.map((pid) => {
+            if (pid === myUid) return selfPeer;
+            return (
+              peerCacheRef.current.get(pid) || {
+                id: pid,
+                username: 'user',
+                displayName: 'INBOX User',
+                avatarUrl: null,
+                isOnline: false,
+                lastSeenAt: new Date().toISOString(),
+              }
+            );
+          });
+          const primaryOtherId = otherIds[0] || myUid;
+          const peer =
+            primaryOtherId === myUid
+              ? selfPeer
+              : peerCacheRef.current.get(primaryOtherId) || {
+                  id: primaryOtherId,
+                  username: 'user',
+                  displayName: convType === 'group' ? d.title || 'Group' : 'INBOX User',
+                  avatarUrl: null,
+                  isOnline: false,
+                  lastSeenAt: new Date().toISOString(),
+                };
           return {
             id: docSnap.id,
+            type: convType,
+            title: d.title ?? null,
+            createdBy: d.createdBy ?? myUid,
+            participants,
             lastMessageAt: tsToIso(d.lastMessageAt),
             lastMessagePreview: d.lastMessagePreview ?? null,
             unreadCount: Number(d.unreadCounts?.[myUid] ?? 0),
@@ -220,6 +258,63 @@ export function useRealtimeSync() {
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'conversations');
+      }
+    );
+
+    return unsub;
+  }, [authReady, user?.id]);
+
+  // 4b. Live Group Invites Listener
+  useEffect(() => {
+    if (!authReady || !user?.id) {
+      invitesBootedRef.current = false;
+      seenInviteIdsRef.current.clear();
+      return;
+    }
+    const myUid = user.id;
+    const invQuery = query(
+      collection(db, 'group_invites'),
+      where('inviteeId', '==', myUid),
+      where('status', '==', 'pending'),
+      limit(30)
+    );
+
+    const unsub = onSnapshot(
+      invQuery,
+      (snapshot) => {
+        const items: GroupInviteItem[] = snapshot.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              conversationId: d.conversationId,
+              groupTitle: d.groupTitle,
+              inviterId: d.inviterId,
+              inviterUsername: d.inviterUsername || 'user',
+              inviterDisplayName: d.inviterDisplayName || 'INBOX User',
+              inviteeId: d.inviteeId,
+              status: d.status,
+              createdAt: tsToIso(d.createdAt),
+            };
+          })
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+        if (invitesBootedRef.current) {
+          for (const inv of items) {
+            if (!seenInviteIdsRef.current.has(inv.id)) {
+              addToast({
+                title: `${inv.inviterDisplayName} invited you to "${inv.groupTitle}"`,
+                variant: 'info',
+              });
+            }
+          }
+        }
+        seenInviteIdsRef.current = new Set(items.map((i) => i.id));
+        invitesBootedRef.current = true;
+        setGroupInvites(items);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'group_invites');
       }
     );
 
@@ -287,9 +382,11 @@ export function useRealtimeSync() {
       }
     );
 
-    const peerId = convId.split('_').find((id) => id !== myUid);
+    const activeConv = useAppStore.getState().conversations.find((c) => c.id === convId);
+    const isDirect = !activeConv || activeConv.type === 'direct';
+    const peerId = isDirect ? activeConv?.peer?.id : undefined;
     let unsubPeer: (() => void) | undefined;
-    if (peerId) {
+    if (peerId && peerId !== myUid) {
       unsubPeer = onSnapshot(
         doc(db, 'profiles', peerId),
         (snap) => {

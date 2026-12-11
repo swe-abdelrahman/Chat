@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ConversationSummary, MessageItem, UserProfile } from '../types/inbox';
+import type { ConversationSummary, GroupInviteItem, MessageItem, UserProfile } from '../types/inbox';
 
 export interface ToastMessage {
   id: string;
@@ -24,6 +24,7 @@ interface AppState {
   activeMode: 'chat' | 'admin';
   activeConversationId: string | null;
   conversations: ConversationSummary[];
+  groupInvites: GroupInviteItem[];
   messagesByConv: Record<string, MessageItem[]>;
   messageLimits: Record<string, number>;
   hasMoreByConv: Record<string, boolean>;
@@ -46,6 +47,7 @@ interface AppState {
   dismissPostLoginChoice: (choice: 'chat' | 'admin') => void;
   setActiveConversationId: (id: string | null) => void;
   setConversations: (conversations: ConversationSummary[]) => void;
+  setGroupInvites: (invites: GroupInviteItem[]) => void;
   setConversationMessages: (convId: string, messages: MessageItem[], hasMore: boolean) => void;
   increaseMessageLimit: (convId: string) => void;
   toggleTheme: () => void;
@@ -91,6 +93,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeMode: 'chat',
   activeConversationId: null,
   conversations: [],
+  groupInvites: [],
   messagesByConv: {},
   messageLimits: {},
   hasMoreByConv: {},
@@ -135,6 +138,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveConversationId: (activeConversationId) => set({ activeConversationId }),
 
   setConversations: (conversations) => set({ conversations }),
+
+  setGroupInvites: (groupInvites) => set({ groupInvites }),
 
   setConversationMessages: (convId, messages, hasMore) =>
     set((s) => ({
@@ -201,6 +206,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       activeMode: 'chat',
       activeConversationId: null,
       conversations: [],
+      groupInvites: [],
       messagesByConv: {},
       messageLimits: {},
       hasMoreByConv: {},

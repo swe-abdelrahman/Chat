@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { motion } from 'motion/react';
 import { Check, CheckCheck, Eye, EyeOff, Film, Flag, Image as ImageIcon, Loader2, RotateCcw, Trash2 } from 'lucide-react';
-import { inboxApi } from '../lib/api';
+import { formatUserError, inboxApi } from '../lib/api';
 import type { MessageItem } from '../types/inbox';
 import type { ActiveLightboxMedia } from './MediaLightbox';
 
@@ -35,13 +35,15 @@ export function MessageBubble({
   const [consumeError, setConsumeError] = useState<string | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
 
-  const shouldSignStandardMedia = Boolean(message.media && !message.isViewOnce);
+  const mediaId = message.media?.id || '';
+  const shouldSignStandardMedia = Boolean(mediaId && !message.isViewOnce);
 
   const { data: signedData, isLoading: signingMedia, refetch: retrySign } = useQuery({
-    queryKey: ['signed-media', message.conversationId, message.id],
-    queryFn: () => inboxApi.getSignedMediaUrl(message.conversationId, message.id),
+    queryKey: ['signed-media', mediaId],
+    queryFn: () => inboxApi.getSignedMediaUrl(mediaId),
     enabled: shouldSignStandardMedia,
-    staleTime: 45_000,
+    staleTime: 10 * 60_000,
+    gcTime: 15 * 60_000,
     retry: 1,
   });
 
@@ -58,7 +60,7 @@ export function MessageBubble({
         senderName: peerName,
       });
     } catch (err) {
-      setConsumeError(err instanceof Error ? err.message : 'Unable to open View Once media');
+      setConsumeError(formatUserError(err, 'Unable to open View Once media'));
     } finally {
       setConsuming(false);
     }

@@ -22,10 +22,26 @@ export interface PeerUser {
 
 export interface ConversationSummary {
   id: string;
+  type: 'direct' | 'group';
+  title?: string | null;
+  createdBy?: string;
+  participants?: PeerUser[];
   lastMessageAt: string;
   lastMessagePreview: string | null;
   unreadCount: number;
   peer: PeerUser;
+}
+
+export interface GroupInviteItem {
+  id: string;
+  conversationId: string;
+  groupTitle: string;
+  inviterId: string;
+  inviterUsername: string;
+  inviterDisplayName: string;
+  inviteeId: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
 }
 
 export interface MessageMedia {

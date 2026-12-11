@@ -41,10 +41,12 @@
     },
     "Conversation": {
       "title": "Conversation",
-      "description": "One-to-one private messaging conversation",
+      "description": "One-to-one or group private messaging conversation",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 60 },
         "participantIds": { "type": "array" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "lastMessageAt": { "type": "string", "format": "date-time" },
@@ -55,6 +57,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "participantIds", "createdBy", "lastMessageAt", "unreadCounts", "typingUsers", "createdAt", "updatedAt"]
+    },
+    "GroupInvite": {
+      "title": "GroupInvite",
+      "description": "Invitation to join a group conversation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 400, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupTitle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "inviterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "inviterUsername": { "type": "string", "maxLength": 30 },
+        "inviterDisplayName": { "type": "string", "maxLength": 50 },
+        "inviteeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "groupTitle", "inviterId", "inviteeId", "status", "createdAt", "updatedAt"]
     },
     "Message": {
       "title": "Message",
@@ -162,6 +182,48 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["viewOnceRetentionHours", "maxUploadMb", "allowRegistration", "updatedAt"]
+    },
+    "Avatar": {
+      "title": "Avatar",
+      "description": "Compact user profile avatar image stored directly in Firestore",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataUrl": { "type": "string", "minLength": 20, "maxLength": 500000 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dataUrl", "mimeType", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Private chat media asset metadata with View Once and Unsend access controls",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploaderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime"] },
+        "mediaKind": { "type": "string", "enum": ["image", "video"] },
+        "byteSize": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "isViewOnce": { "type": "boolean" },
+        "consumed": { "type": "boolean" },
+        "isUnsent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "uploaderId", "recipientId", "mimeType", "mediaKind", "byteSize", "chunkCount", "isViewOnce", "consumed", "isUnsent", "createdAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Base64-encoded binary slice of a private chat media asset",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 700000 }
+      },
+      "required": ["index", "data"]
     }
   },
   "firestore": {
@@ -177,9 +239,25 @@
       "schema": { "$ref": "#/entities/UsernameReservation" },
       "description": "Unique username reservation registry"
     },
+    "/avatars/{userId}": {
+      "schema": { "$ref": "#/entities/Avatar" },
+      "description": "Isolated compressed user profile avatars"
+    },
+    "/media_assets/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Private chat media asset headers"
+    },
+    "/media_assets/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Chunked media payloads protected by parent MediaAsset gate"
+    },
     "/conversations/{convId}": {
       "schema": { "$ref": "#/entities/Conversation" },
-      "description": "Private 1-to-1 conversations"
+      "description": "Private 1-to-1 and group conversations"
+    },
+    "/group_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/GroupInvite" },
+      "description": "Invitations for users to join group conversations"
     },
     "/conversations/{convId}/messages/{msgId}": {
       "schema": { "$ref": "#/entities/Message" },

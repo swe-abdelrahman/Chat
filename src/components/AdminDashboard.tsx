@@ -23,7 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { inboxApi } from '../lib/api';
+import { formatUserError, inboxApi } from '../lib/api';
 import { useAppStore } from '../store/useAppStore';
 import type { AdminUserRow, UnsentArchiveRow } from '../types/inbox';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -189,7 +189,7 @@ export function AdminDashboard() {
       await pendingAction.onConfirm(reason);
       setPendingAction(null);
     } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Action failed', variant: 'error' });
+      addToast({ title: formatUserError(err, 'Action failed'), variant: 'error' });
     } finally {
       setActionLoading(false);
     }
@@ -227,7 +227,7 @@ export function AdminDashboard() {
       addToast({ title: 'System settings saved and logged', variant: 'success' });
       queryClient.invalidateQueries({ queryKey: ['admin-audit'] });
     } catch (err) {
-      addToast({ title: err instanceof Error ? err.message : 'Failed to update settings', variant: 'error' });
+      addToast({ title: formatUserError(err, 'Failed to update settings'), variant: 'error' });
     }
   };
 

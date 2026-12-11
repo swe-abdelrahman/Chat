@@ -46,6 +46,19 @@ export function AuthScreen() {
     }
   }, [pendingGoogleUser]);
 
+  useEffect(() => {
+    void inboxApi.checkGoogleRedirectError().then((err) => {
+      if (!err) return;
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as any).code) : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setError(`Domain "${host}" is not authorized in Firebase Authentication yet.`);
+      } else if (code !== 'auth/popup-closed-by-user') {
+        setError(err instanceof Error ? err.message : 'Unable to complete Google sign-in');
+      }
+    });
+  }, []);
+
   const switchMode = (nextMode: AuthMode) => {
     setError(null);
     setResetSent(false);
@@ -59,10 +72,27 @@ export function AuthScreen() {
       await inboxApi.signInWithGoogle();
     } catch (err: any) {
       const code = err?.code || '';
-      if (code === 'auth/popup-closed-by-user') {
+      const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+      if (
+        isTopWindow &&
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        try {
+          await inboxApi.signInWithGoogleRedirect();
+          return;
+        } catch (redirectErr: any) {
+          setError(redirectErr instanceof Error ? redirectErr.message : 'Unable to sign in with Google');
+          return;
+        }
+      }
+
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setError('Sign-in popup was closed before completing.');
+      } else if (code === 'auth/popup-blocked') {
+        setError('Sign-in popup was blocked by the browser. Please allow popups and try again.');
       } else if (code === 'auth/unauthorized-domain') {
-        setError('This domain is not authorized for Google Sign-In yet.');
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setError(`Domain "${host}" is not authorized in Firebase Authentication yet.`);
       } else {
         setError(err instanceof Error ? err.message : 'Unable to sign in with Google');
       }
@@ -280,7 +310,7 @@ export function AuthScreen() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
-                      className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+                      className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                     />
                   </div>
 
@@ -303,7 +333,7 @@ export function AuthScreen() {
                             value={username}
                             onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
                             placeholder="username"
-                            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+                            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                           />
                         </div>
                       </div>
@@ -319,7 +349,7 @@ export function AuthScreen() {
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
                           placeholder="Your display name"
-                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                         />
                       </div>
 
@@ -381,7 +411,7 @@ export function AuthScreen() {
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="At least 8 characters"
-                          className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-3.5 pr-11 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+                          className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-3.5 pr-11 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                         />
                         <button
                           type="button"
@@ -408,7 +438,7 @@ export function AuthScreen() {
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter password"
-                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                       />
                     </div>
                   )}
@@ -489,7 +519,7 @@ export function AuthScreen() {
                         value={username}
                         onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
                         placeholder="unique_username"
-                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+                        className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                       />
                     </div>
                   </div>
@@ -505,7 +535,7 @@ export function AuthScreen() {
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="Your display name"
-                      className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:focus:border-blue-500"
+                      className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                     />
                   </div>
 

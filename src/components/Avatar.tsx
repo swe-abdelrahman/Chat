@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { fetchAvatarDataUrl } from '../lib/api';
 
 interface AvatarProps {
   src?: string | null;
@@ -36,14 +38,30 @@ function getToneIndex(name: string): number {
 
 export function Avatar({ src, name, size = 'md', isOnline }: AvatarProps) {
   const [failed, setFailed] = useState(false);
+  const isFirestoreAvatar = Boolean(src && src.startsWith('fb-avatar://'));
+  const avatarUid = isFirestoreAvatar && src ? src.slice('fb-avatar://'.length).split('?')[0] : '';
+
+  const { data: resolvedDataUrl } = useQuery({
+    queryKey: ['fb-avatar', src],
+    queryFn: () => fetchAvatarDataUrl(avatarUid),
+    enabled: Boolean(isFirestoreAvatar && avatarUid),
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src, resolvedDataUrl]);
+
+  const effectiveSrc = isFirestoreAvatar ? resolvedDataUrl : src;
   const sizeCls = SIZE_CLASSES[size];
   const toneCls = TONES[getToneIndex(name)];
 
   return (
     <div className={`relative inline-flex shrink-0 items-center justify-center rounded-full ${sizeCls}`}>
-      {src && !failed ? (
+      {effectiveSrc && !failed ? (
         <img
-          src={src}
+          src={effectiveSrc}
           alt={name}
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}

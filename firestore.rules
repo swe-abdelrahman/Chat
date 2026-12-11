@@ -20,7 +20,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 400 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isValidUsername(u) {
@@ -79,18 +79,73 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAvatar(data) {
+      return data.keys().hasAll(['uid', 'dataUrl', 'mimeType', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'dataUrl', 'mimeType', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        data.dataUrl is string && data.dataUrl.size() >= 20 && data.dataUrl.size() <= 500000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll(['id', 'conversationId', 'uploaderId', 'recipientId', 'mimeType', 'mediaKind', 'byteSize', 'chunkCount', 'isViewOnce', 'consumed', 'isUnsent', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'conversationId', 'uploaderId', 'recipientId', 'mimeType', 'mediaKind', 'byteSize', 'chunkCount', 'isViewOnce', 'consumed', 'isUnsent', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.conversationId) &&
+        data.uploaderId is string && data.uploaderId.size() <= 128 &&
+        data.recipientId is string && data.recipientId.size() <= 128 &&
+        data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'] &&
+        data.mediaKind in ['image', 'video'] &&
+        data.byteSize is int && data.byteSize > 0 && data.byteSize <= 15728640 &&
+        data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 40 &&
+        data.isViewOnce is bool &&
+        data.consumed is bool &&
+        data.isUnsent is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMediaChunk(data) {
+      return data.keys().hasAll(['index', 'data']) &&
+        data.keys().hasOnly(['index', 'data']) &&
+        data.index is int && data.index >= 0 && data.index < 40 &&
+        data.data is string && data.data.size() >= 1 && data.data.size() <= 700000;
+    }
+
     function isValidConversation(data) {
       return data.keys().hasAll(['id', 'participantIds', 'createdBy', 'lastMessageAt', 'unreadCounts', 'typingUsers', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'participantIds', 'createdBy', 'lastMessageAt', 'lastMessagePreview', 'unreadCounts', 'typingUsers', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'type', 'title', 'participantIds', 'createdBy', 'lastMessageAt', 'lastMessagePreview', 'unreadCounts', 'typingUsers', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
-        data.participantIds is list && data.participantIds.size() == 2 &&
-        data.participantIds[0] is string && data.participantIds[1] is string &&
-        data.participantIds[0] != data.participantIds[1] &&
+        (!('type' in data) || data.type in ['direct', 'group']) &&
+        (!('title' in data) || data.title == null || (data.title is string && data.title.size() >= 1 && data.title.size() <= 60)) &&
+        data.participantIds is list &&
+        data.participantIds.size() >= 1 && data.participantIds.size() <= 25 &&
+        data.participantIds[0] is string &&
+        (
+          (('type' in data && data.type == 'group') && ('title' in data && data.title is string && data.title.size() >= 1)) ||
+          ((!('type' in data) || data.type == 'direct') && data.participantIds.size() == 2 && data.participantIds[1] is string && data.participantIds[0] != data.participantIds[1])
+        ) &&
         data.createdBy is string && data.createdBy.size() <= 128 &&
         data.lastMessageAt is timestamp &&
         (!('lastMessagePreview' in data) || data.lastMessagePreview == null || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 120)) &&
         data.unreadCounts is map &&
         data.typingUsers is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGroupInvite(data) {
+      return data.keys().hasAll(['id', 'conversationId', 'groupTitle', 'inviterId', 'inviteeId', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'conversationId', 'groupTitle', 'inviterId', 'inviterUsername', 'inviterDisplayName', 'inviteeId', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.conversationId) &&
+        data.groupTitle is string && data.groupTitle.size() >= 1 && data.groupTitle.size() <= 60 &&
+        data.inviterId is string && data.inviterId.size() >= 1 && data.inviterId.size() <= 128 &&
+        (!('inviterUsername' in data) || data.inviterUsername == null || (data.inviterUsername is string && data.inviterUsername.size() <= 30)) &&
+        (!('inviterDisplayName' in data) || data.inviterDisplayName == null || (data.inviterDisplayName is string && data.inviterDisplayName.size() <= 50)) &&
+        data.inviteeId is string && data.inviteeId.size() >= 1 && data.inviteeId.size() <= 128 &&
+        data.inviterId != data.inviteeId &&
+        data.status in ['pending', 'accepted', 'declined'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -257,7 +312,100 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Conversations
+    // Compressed user avatars
+    match /avatars/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow create, update: if isOwner(userId) && isValidId(userId) && isValidAvatar(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+    }
+
+    // Private serverless chat media assets & chunks
+    match /media_assets/{mediaId} {
+      allow get: if isSignedIn() && isValidId(mediaId) && (
+        isAdmin() ||
+        resource == null ||
+        isConvMember(existing().conversationId)
+      );
+      allow create: if isSignedIn() && isValidId(mediaId) && isValidMediaAsset(incoming()) &&
+        isActiveProfile() &&
+        incoming().id == mediaId &&
+        incoming().uploaderId == request.auth.uid &&
+        incoming().consumed == false &&
+        incoming().isUnsent == false &&
+        isConvMember(incoming().conversationId) &&
+        (
+          (incoming().recipientId == 'group' && get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.type == 'group') ||
+          (incoming().recipientId != request.auth.uid && incoming().recipientId in get(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantIds)
+        ) &&
+        incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(mediaId) && isValidMediaAsset(incoming()) && (
+        isAdmin() ||
+        (isActiveProfile() &&
+          incoming().id == existing().id &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().uploaderId == existing().uploaderId &&
+          incoming().recipientId == existing().recipientId &&
+          incoming().mimeType == existing().mimeType &&
+          incoming().mediaKind == existing().mediaKind &&
+          incoming().byteSize == existing().byteSize &&
+          incoming().chunkCount == existing().chunkCount &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (request.auth.uid == existing().uploaderId &&
+              existing().isUnsent == false &&
+              existing().consumed == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isViewOnce'])) ||
+            (request.auth.uid == existing().uploaderId &&
+              incoming().isUnsent == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isUnsent'])) ||
+            ((request.auth.uid == existing().recipientId || (existing().recipientId == 'group' && request.auth.uid != existing().uploaderId && isConvMember(existing().conversationId))) &&
+              existing().isViewOnce == true &&
+              existing().consumed == false &&
+              existing().isUnsent == false &&
+              incoming().consumed == true &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['consumed']))
+          ))
+      );
+
+      match /chunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(chunkId) && (
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/media_assets/$(mediaId)) &&
+            get(/databases/$(database)/documents/media_assets/$(mediaId)).data.isUnsent == false &&
+            isConvMember(get(/databases/$(database)/documents/media_assets/$(mediaId)).data.conversationId) &&
+            (
+              get(/databases/$(database)/documents/media_assets/$(mediaId)).data.isViewOnce == false ||
+              (get(/databases/$(database)/documents/media_assets/$(mediaId)).data.isViewOnce == true &&
+                get(/databases/$(database)/documents/media_assets/$(mediaId)).data.consumed == false &&
+                (request.auth.uid == get(/databases/$(database)/documents/media_assets/$(mediaId)).data.recipientId ||
+                 (get(/databases/$(database)/documents/media_assets/$(mediaId)).data.recipientId == 'group' &&
+                  request.auth.uid != get(/databases/$(database)/documents/media_assets/$(mediaId)).data.uploaderId)))
+            ))
+        );
+        allow list: if isSignedIn() && (
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/media_assets/$(mediaId)) &&
+            get(/databases/$(database)/documents/media_assets/$(mediaId)).data.isUnsent == false &&
+            isConvMember(get(/databases/$(database)/documents/media_assets/$(mediaId)).data.conversationId) &&
+            (
+              get(/databases/$(database)/documents/media_assets/$(mediaId)).data.isViewOnce == false ||
+              (get(/databases/$(database)/documents/media_assets/$(mediaId)).data.isViewOnce == true &&
+                get(/databases/$(database)/documents/media_assets/$(mediaId)).data.consumed == false &&
+                (request.auth.uid == get(/databases/$(database)/documents/media_assets/$(mediaId)).data.recipientId ||
+                 (get(/databases/$(database)/documents/media_assets/$(mediaId)).data.recipientId == 'group' &&
+                  request.auth.uid != get(/databases/$(database)/documents/media_assets/$(mediaId)).data.uploaderId)))
+            ))
+        );
+        allow create: if isSignedIn() && isValidId(chunkId) && isValidMediaChunk(incoming()) &&
+          exists(/databases/$(database)/documents/media_assets/$(mediaId)) &&
+          get(/databases/$(database)/documents/media_assets/$(mediaId)).data.uploaderId == request.auth.uid &&
+          get(/databases/$(database)/documents/media_assets/$(mediaId)).data.isUnsent == false &&
+          incoming().index < get(/databases/$(database)/documents/media_assets/$(mediaId)).data.chunkCount;
+      }
+    }
+
+    // Conversations (1-to-1 and Group)
     match /conversations/{convId} {
       allow get: if isSignedIn() && isValidId(convId) && (isAdmin() || resource == null || (request.auth.uid in existing().participantIds));
       allow list: if isSignedIn() && (isAdmin() || (request.auth.uid in existing().participantIds));
@@ -270,13 +418,34 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(convId) && isValidConversation(incoming()) && (
         isAdmin() ||
         (isActiveProfile() &&
-          request.auth.uid in existing().participantIds &&
           incoming().id == existing().id &&
-          incoming().participantIds == existing().participantIds &&
           incoming().createdBy == existing().createdBy &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageAt', 'lastMessagePreview', 'unreadCounts', 'typingUsers', 'updatedAt']))
+          (
+            // Member updates message preview / unread / typing
+            (request.auth.uid in existing().participantIds &&
+              incoming().participantIds == existing().participantIds &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageAt', 'lastMessagePreview', 'unreadCounts', 'typingUsers', 'updatedAt'])) ||
+            // Invited user atomically joins group upon accepting their invite
+            (('type' in existing() && existing().type == 'group') &&
+              !(request.auth.uid in existing().participantIds) &&
+              request.auth.uid in incoming().participantIds &&
+              incoming().participantIds.size() == existing().participantIds.size() + 1 &&
+              incoming().participantIds.hasAll(existing().participantIds) &&
+              exists(/databases/$(database)/documents/group_invites/$(convId + '_' + request.auth.uid)) &&
+              get(/databases/$(database)/documents/group_invites/$(convId + '_' + request.auth.uid)).data.status == 'pending' &&
+              getAfter(/databases/$(database)/documents/group_invites/$(convId + '_' + request.auth.uid)).data.status == 'accepted' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'unreadCounts', 'typingUsers', 'updatedAt'])) ||
+            // Group member leaves group
+            (('type' in existing() && existing().type == 'group') &&
+              request.auth.uid in existing().participantIds &&
+              !(request.auth.uid in incoming().participantIds) &&
+              existing().participantIds.size() > 1 &&
+              incoming().participantIds.size() == existing().participantIds.size() - 1 &&
+              existing().participantIds.hasAll(incoming().participantIds) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt']))
+          ))
       );
 
       // Messages Subcollection
@@ -312,11 +481,11 @@ service cloud.firestore {
             incoming().createdAt == existing().createdAt &&
             (
               // Action 1: Recipient marks receipt delivered/read
-              (request.auth.uid == existing().recipientId &&
+              ((request.auth.uid == existing().recipientId || (existing().recipientId == 'group' && request.auth.uid != existing().senderId)) &&
                 existing().isUnsent == false &&
                 incoming().diff(existing()).affectedKeys().hasOnly(['receiptStatus'])) ||
               // Action 2: Recipient atomically consumes View Once once
-              (request.auth.uid == existing().recipientId &&
+              ((request.auth.uid == existing().recipientId || (existing().recipientId == 'group' && request.auth.uid != existing().senderId)) &&
                 existing().isUnsent == false &&
                 existing().isViewOnce == true &&
                 existing().viewOnceStatus == 'unopened' &&
@@ -339,6 +508,53 @@ service cloud.firestore {
       }
     }
 
+    // Group Invitations
+    match /group_invites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        isAdmin() ||
+        resource == null ||
+        existing().inviteeId == request.auth.uid ||
+        existing().inviterId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().inviteeId == request.auth.uid ||
+        existing().inviterId == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(inviteId) && isValidGroupInvite(incoming()) &&
+        isActiveProfile() &&
+        incoming().id == inviteId &&
+        incoming().id == (incoming().conversationId + '_' + incoming().inviteeId) &&
+        incoming().inviterId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/conversations/$(incoming().conversationId)) &&
+        request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.participantIds &&
+        getAfter(/databases/$(database)/documents/conversations/$(incoming().conversationId)).data.type == 'group';
+      allow update: if isSignedIn() && isValidId(inviteId) && isValidGroupInvite(incoming()) && (
+        isAdmin() ||
+        (isActiveProfile() &&
+          incoming().id == existing().id &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().inviteeId == existing().inviteeId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (request.auth.uid == existing().inviteeId &&
+              existing().status == 'pending' &&
+              incoming().status in ['accepted', 'declined'] &&
+              incoming().inviterId == existing().inviterId &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (isConvMember(existing().conversationId) &&
+              existing().status == 'declined' &&
+              incoming().status == 'pending' &&
+              incoming().inviterId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['inviterId', 'inviterUsername', 'inviterDisplayName', 'groupTitle', 'status', 'updatedAt']))
+          ))
+      );
+    }
+
     // Protected Admin-Only Unsent Archive
     match /unsent_archive/{msgId} {
       allow get, list: if isAdmin();
@@ -352,7 +568,7 @@ service cloud.firestore {
 
     // View Once Tracking Records
     match /view_once_records/{msgId} {
-      allow get: if isSignedIn() && isValidId(msgId) && (isAdmin() || resource == null || existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
+      allow get: if isSignedIn() && isValidId(msgId) && (isAdmin() || resource == null || existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid || isConvMember(existing().conversationId));
       allow list: if isSignedIn() && (isAdmin() || existing().senderId == request.auth.uid || existing().recipientId == request.auth.uid);
       allow create: if isSignedIn() && isValidId(msgId) && isValidViewOnceRecord(incoming()) &&
         isActiveProfile() &&
@@ -362,7 +578,7 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if isSignedIn() && isValidId(msgId) && isValidViewOnceRecord(incoming()) && (
         isAdmin() ||
-        (request.auth.uid == existing().recipientId &&
+        ((request.auth.uid == existing().recipientId || (existing().recipientId == 'group' && request.auth.uid != existing().senderId && isConvMember(existing().conversationId))) &&
           existing().status == 'unopened' &&
           incoming().status == 'opened' &&
           incoming().firstOpenedAt == request.time &&

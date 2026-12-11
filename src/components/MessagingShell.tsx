@@ -369,7 +369,7 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                   maxLength={50}
                   value={displayNameDraft}
                   onChange={(e) => setDisplayNameDraft(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-[#0B0E14]"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-[#0B0E14] dark:text-slate-100"
                 />
                 <button
                   type="submit"
