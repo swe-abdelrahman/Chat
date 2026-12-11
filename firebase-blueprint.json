@@ -27,7 +27,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "email", "createdAt", "updatedAt"]
+      "required": ["uid", "createdAt", "updatedAt"]
     },
     "UsernameReservation": {
       "title": "UsernameReservation",
@@ -99,6 +99,7 @@
         "isUnsent": { "type": "boolean" },
         "unsentAt": { "type": "string", "format": "date-time" },
         "receiptStatus": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "replyTo": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "conversationId", "senderId", "recipientId", "messageType", "isViewOnce", "isUnsent", "receiptStatus", "createdAt"]

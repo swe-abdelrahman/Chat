@@ -243,7 +243,7 @@ export function AuthScreen() {
                   {mode === 'forgot' && 'Reset your password'}
                 </h2>
                 <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-                  {mode === 'login' && 'Sign in with your email and password, or continue with Google.'}
+                  {mode === 'login' && 'Sign in with your @username or email and password, or continue with Google.'}
                   {mode === 'register' && 'Pick a unique username and display name to start messaging.'}
                   {mode === 'forgot' && 'Enter your account email and we will send a reset link.'}
                 </p>
@@ -301,20 +301,39 @@ export function AuthScreen() {
                 )}
 
                 <form onSubmit={handleEmailAuthSubmit} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
-                    />
-                  </div>
+                  {mode === 'login' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Username or Email
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        autoComplete="username"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="@username or you@example.com"
+                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
+                      />
+                    </div>
+                  )}
+
+                  {mode === 'forgot' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
+                        className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
+                      />
+                    </div>
+                  )}
 
                   {mode === 'register' && (
                     <>
@@ -335,7 +354,7 @@ export function AuthScreen() {
                             value={username}
                             onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
                             placeholder="username"
-                            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
+                            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                           />
                         </div>
                       </div>
@@ -351,8 +370,25 @@ export function AuthScreen() {
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
                           placeholder="Your display name"
-                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
+                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
                         />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                          Email <span className="font-normal text-slate-400">(Optional)</span>
+                        </label>
+                        <input
+                          type="email"
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="you@example.com (optional)"
+                          className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-colors focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
+                        />
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Optional — saved privately to your profile; you&apos;ll sign in with your @username.
+                        </p>
                       </div>
 
                       <div>

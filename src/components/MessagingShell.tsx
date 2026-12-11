@@ -6,6 +6,8 @@ import {
   BellOff,
   BellRing,
   Camera,
+  Check,
+  Loader2,
   LogOut,
   MessageSquare,
   Moon,
@@ -14,13 +16,14 @@ import {
   ShieldCheck,
   Sun,
   User as UserIcon,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { useNotifications } from '../hooks/useNotifications';
 import { formatUserError, inboxApi, uploadAvatarFile } from '../lib/api';
 import { useAppStore } from '../store/useAppStore';
-import type { ConversationSummary, PeerUser } from '../types/inbox';
+import type { ConversationSummary, GroupInviteItem, PeerUser } from '../types/inbox';
 import { Avatar } from './Avatar';
 import { ChatView } from './ChatView';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -49,6 +52,7 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
   const isAdmin = useAppStore((s) => s.isAdmin);
   const setActiveMode = useAppStore((s) => s.setActiveMode);
   const conversations = useAppStore((s) => s.conversations);
+  const groupInvites = useAppStore((s) => s.groupInvites);
   const activeConversationId = useAppStore((s) => s.activeConversationId);
   const setActiveConversationId = useAppStore((s) => s.setActiveConversationId);
   const theme = useAppStore((s) => s.theme);
@@ -67,6 +71,15 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
   const [displayNameDraft, setDisplayNameDraft] = useState(user.displayName);
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  // Create Group modal state
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
+  const [groupTitle, setGroupTitle] = useState('');
+  const [groupSearch, setGroupSearch] = useState('');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [handlingInviteId, setHandlingInviteId] = useState<string | null>(null);
+
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const {
     supported: notifSupported,
@@ -111,9 +124,18 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
     enabled: tab === 'people',
   });
 
+  const { data: groupUsersData, isLoading: loadingGroupUsers } = useQuery({
+    queryKey: ['create-group-users', groupSearch],
+    queryFn: () => inboxApi.searchUsers(groupSearch),
+    enabled: createGroupOpen,
+  });
+
   const filteredConversations = conversations.filter((c) => {
     const q = chatFilter.trim().toLowerCase();
     if (!q) return true;
+    if (c.type === 'group') {
+      return (c.title || '').toLowerCase().includes(q);
+    }
     return c.peer.username.toLowerCase().includes(q) || c.peer.displayName.toLowerCase().includes(q);
   });
 
@@ -129,6 +151,64 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
       setTab('chats');
     } catch (err) {
       addToast({ title: formatUserError(err, 'Unable to start conversation'), variant: 'error' });
+    }
+  };
+
+  const openCreateGroupModal = () => {
+    setGroupTitle('');
+    setGroupSearch('');
+    setSelectedMemberIds([]);
+    setCreateGroupOpen(true);
+  };
+
+  const toggleGroupMember = (memberId: string) => {
+    setSelectedMemberIds((prev) => {
+      if (prev.includes(memberId)) {
+        return prev.filter((id) => id !== memberId);
+      }
+      if (prev.length >= 24) {
+        addToast({ title: 'You can invite up to 24 people per group.', variant: 'info' });
+        return prev;
+      }
+      return [...prev, memberId];
+    });
+  };
+
+  const handleCreateGroup = async (e: FormEvent) => {
+    e.preventDefault();
+    if (creatingGroup) return;
+    setCreatingGroup(true);
+    try {
+      const { conversationId } = await inboxApi.createGroupConversation({
+        title: groupTitle,
+        inviteeIds: selectedMemberIds,
+        senderProfile: user,
+      });
+      setCreateGroupOpen(false);
+      setActiveConversationId(conversationId);
+      setTab('chats');
+      addToast({ title: 'Group created and invitations sent', variant: 'success' });
+    } catch (err) {
+      addToast({ title: formatUserError(err, 'Unable to create group'), variant: 'error' });
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
+  const handleRespondInvite = async (invite: GroupInviteItem, accept: boolean) => {
+    setHandlingInviteId(invite.id);
+    try {
+      const res = await inboxApi.respondToGroupInvite(invite, accept);
+      if (accept && res.conversationId) {
+        setActiveConversationId(res.conversationId);
+        addToast({ title: `Joined "${invite.groupTitle}"`, variant: 'success' });
+      } else {
+        addToast({ title: 'Invitation declined', variant: 'info' });
+      }
+    } catch (err) {
+      addToast({ title: formatUserError(err, 'Unable to respond to invitation'), variant: 'error' });
+    } finally {
+      setHandlingInviteId(null);
     }
   };
 
@@ -211,7 +291,13 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                     : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                {notifEnabled ? <BellRing className="h-4 w-4" /> : notifPermission === 'denied' ? <BellOff className="h-4 w-4 text-slate-400" /> : <Bell className="h-4 w-4" />}
+                {notifEnabled ? (
+                  <BellRing className="h-4 w-4" />
+                ) : notifPermission === 'denied' ? (
+                  <BellOff className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <Bell className="h-4 w-4" />
+                )}
               </button>
             )}
             {isAdmin && (
@@ -227,7 +313,17 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
             )}
             <button
               type="button"
+              onClick={openCreateGroupModal}
+              title="New Group"
+              aria-label="Create group chat"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <UserPlus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('people')}
+              title="New direct chat"
               aria-label="New conversation"
               className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
             >
@@ -248,17 +344,25 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
         <div className="flex-1 overflow-y-auto">
           {tab === 'chats' && (
             <div className="flex flex-col">
-              <div className="p-3">
-                <div className="relative">
+              <div className="flex items-center gap-2 p-3">
+                <div className="relative flex-1">
                   <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     value={chatFilter}
                     onChange={(e) => setChatFilter(e.target.value)}
                     placeholder="Filter conversations..."
-                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 text-sm outline-none focus:border-blue-600 dark:border-slate-800 dark:bg-[#161D29] dark:text-slate-100"
+                    className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 dark:border-slate-800 dark:bg-[#161D29] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-[#192130]"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={openCreateGroupModal}
+                  className="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-800 dark:bg-[#161D29] dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Users className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                  <span>New Group</span>
+                </button>
               </div>
 
               {notifSupported && notifPermission === 'default' && !notifBannerDismissed && (
@@ -299,27 +403,106 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                 </div>
               )}
 
+              {/* Pending Group Invitations */}
+              {groupInvites.length > 0 && (
+                <div className="mx-3 mb-2 space-y-2">
+                  <div className="px-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Group Invitations ({groupInvites.length})
+                  </div>
+                  {groupInvites.map((invite) => {
+                    const busy = handlingInviteId === invite.id;
+                    return (
+                      <div
+                        key={invite.id}
+                        className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-[#141A24]"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                            <Users className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {invite.groupTitle}
+                            </div>
+                            <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              Invited by {invite.inviterDisplayName} (@{invite.inviterUsername})
+                            </div>
+                          </div>
+                        </div>
+                        <div className="mt-2.5 flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRespondInvite(invite, true)}
+                            className="flex min-h-[34px] flex-1 items-center justify-center gap-1 rounded-xl bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Accept'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRespondInvite(invite, false)}
+                            className="flex min-h-[34px] flex-1 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-[#192130] dark:text-slate-200"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {filteredConversations.length === 0 ? (
                 <div className="px-6 py-14 text-center">
                   <MessageSquare className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-700" />
                   <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-300">No conversations yet</p>
-                  <p className="mt-1 text-xs text-slate-400">Find someone by username to send your first message.</p>
-                  <button
-                    type="button"
-                    onClick={() => setTab('people')}
-                    className="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
-                  >
-                    <Search className="h-3.5 w-3.5" />
-                    <span>Find People</span>
-                  </button>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Find someone by username or start a group chat.
+                  </p>
+                  <div className="mt-4 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTab('people')}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700"
+                    >
+                      <Search className="h-3.5 w-3.5" />
+                      <span>Find People</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openCreateGroupModal}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#161D29] dark:text-slate-200"
+                    >
+                      <Users className="h-3.5 w-3.5" />
+                      <span>New Group</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
                   {filteredConversations.map((conv) => {
                     const isSelected = conv.id === activeConversationId;
+                    const isGroup = conv.type === 'group';
                     const livePresence = onlineMap[conv.peer.id];
                     const isOnline = livePresence ? livePresence.isOnline : conv.peer.isOnline;
-                    const isTyping = Boolean(typingMap[conv.id]?.[conv.peer.id]);
+
+                    const convTyping = typingMap[conv.id] || {};
+                    const typingNames = isGroup
+                      ? (conv.participants || [])
+                          .filter((p) => p.id !== user.id && convTyping[p.id])
+                          .map((p) => p.displayName)
+                      : [];
+                    const isTyping = isGroup ? typingNames.length > 0 : Boolean(convTyping[conv.peer.id]);
+
+                    const subtitle = isTyping
+                      ? isGroup
+                        ? `${typingNames[0]} typing...`
+                        : 'typing...'
+                      : conv.lastMessagePreview ||
+                        (isGroup
+                          ? `${conv.participants?.length || 1} members`
+                          : `@${conv.peer.username}`);
 
                     return (
                       <button
@@ -332,17 +515,23 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                             : 'hover:bg-white dark:hover:bg-[#151B26]'
                         }`}
                       >
-                        <Avatar
-                          src={conv.peer.avatarUrl}
-                          name={conv.peer.displayName}
-                          size="md"
-                          isOnline={isOnline}
-                        />
+                        {isGroup ? (
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-blue-600/10 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                            <Users className="h-5 w-5" />
+                          </div>
+                        ) : (
+                          <Avatar
+                            src={conv.peer.avatarUrl}
+                            name={conv.peer.displayName}
+                            size="md"
+                            isOnline={isOnline}
+                          />
+                        )}
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                              {conv.peer.displayName}
+                              {isGroup ? conv.title || 'Group Chat' : conv.peer.displayName}
                             </span>
                             <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">
                               {formatShortTime(conv.lastMessageAt)}
@@ -359,9 +548,7 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                                     : 'text-slate-500 dark:text-slate-400'
                               }`}
                             >
-                              {isTyping
-                                ? 'typing...'
-                                : conv.lastMessagePreview || `@${conv.peer.username}`}
+                              {subtitle}
                             </p>
 
                             {conv.unreadCount > 0 && (
@@ -381,6 +568,27 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
 
           {tab === 'people' && (
             <div className="p-3">
+              <button
+                type="button"
+                onClick={openCreateGroupModal}
+                className="mb-3 flex min-h-[46px] w-full items-center justify-between rounded-2xl border border-blue-200 bg-blue-50/80 px-3.5 text-left transition-colors hover:bg-blue-100/70 dark:border-blue-900/50 dark:bg-blue-950/30 dark:hover:bg-blue-950/50"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white">
+                    <Users className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Create a Group Chat
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Invite multiple friends into one conversation
+                    </div>
+                  </div>
+                </div>
+                <Plus className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+              </button>
+
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
@@ -389,7 +597,7 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                   value={userQuery}
                   onChange={(e) => setUserQuery(e.target.value)}
                   placeholder="Search by @username or name..."
-                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 text-sm outline-none focus:border-blue-600 dark:border-slate-800 dark:bg-[#161D29] dark:text-slate-100"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 dark:border-slate-800 dark:bg-[#161D29] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-[#192130]"
                 />
               </div>
 
@@ -471,7 +679,7 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                   maxLength={50}
                   value={displayNameDraft}
                   onChange={(e) => setDisplayNameDraft(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-[#0B0E14] dark:text-slate-100"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 focus:bg-white dark:border-slate-700 dark:bg-[#0B0E14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-[#192130]"
                 />
                 <button
                   type="submit"
@@ -624,20 +832,184 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                 Your Messages
               </h2>
               <p className="mt-1.5 max-w-sm text-sm text-slate-500 dark:text-slate-400">
-                Select a conversation on the left or search by username to start a private real-time chat.
+                Select a conversation on the left, search by username, or create a group chat.
               </p>
-              <button
-                type="button"
-                onClick={() => setTab('people')}
-                className="mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Start New Chat</span>
-              </button>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setTab('people')}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Start New Chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateGroupModal}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#141A24] dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Users className="h-4 w-4" />
+                  <span>New Group</span>
+                </button>
+              </div>
             </div>
           )}
         </AnimatePresence>
       </main>
+
+      {/* Create Group Modal */}
+      <AnimatePresence>
+        {createGroupOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            onClick={() => setCreateGroupOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-[#121721]"
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400">
+                    <Users className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                      Create Group
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Name your group and choose members to invite
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreateGroupOpen(false)}
+                  aria-label="Close modal"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateGroup} className="flex min-h-0 flex-1 flex-col">
+                <div className="space-y-4 overflow-y-auto p-5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Group Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={60}
+                      autoFocus
+                      value={groupTitle}
+                      onChange={(e) => setGroupTitle(e.target.value)}
+                      placeholder="e.g., Weekend Crew"
+                      className="mt-1.5 min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#0B0E14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Invite Members
+                      </label>
+                      <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                        {selectedMemberIds.length} selected
+                      </span>
+                    </div>
+
+                    <div className="relative mt-1.5">
+                      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={groupSearch}
+                        onChange={(e) => setGroupSearch(e.target.value)}
+                        placeholder="Search by @username or name..."
+                        className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-blue-600 focus:bg-white dark:border-slate-800 dark:bg-[#0B0E14] dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-500 dark:focus:bg-[#192130]"
+                      />
+                    </div>
+
+                    <div className="mt-2.5 max-h-56 space-y-1 overflow-y-auto rounded-2xl border border-slate-200/80 bg-slate-50/50 p-1.5 dark:border-slate-800 dark:bg-[#0B0E14]/50">
+                      {loadingGroupUsers ? (
+                        <div className="py-6 text-center text-xs text-slate-400">Loading users...</div>
+                      ) : (groupUsersData?.users || []).length === 0 ? (
+                        <div className="py-6 text-center text-xs text-slate-400">No active users found.</div>
+                      ) : (
+                        groupUsersData!.users.map((candidate) => {
+                          const checked = selectedMemberIds.includes(candidate.id);
+                          return (
+                            <button
+                              key={candidate.id}
+                              type="button"
+                              onClick={() => toggleGroupMember(candidate.id)}
+                              className={`flex min-h-[52px] w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                                checked
+                                  ? 'bg-blue-50 dark:bg-blue-950/40'
+                                  : 'hover:bg-white dark:hover:bg-[#161D29]'
+                              }`}
+                            >
+                              <Avatar
+                                src={candidate.avatarUrl}
+                                name={candidate.displayName}
+                                size="sm"
+                                isOnline={onlineMap[candidate.id]?.isOnline ?? candidate.isOnline}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                  {candidate.displayName}
+                                </div>
+                                <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                  @{candidate.username}
+                                </div>
+                              </div>
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                                  checked
+                                    ? 'border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500'
+                                    : 'border-slate-300 bg-white dark:border-slate-600 dark:bg-[#141A24]'
+                                }`}
+                              >
+                                {checked && <Check className="h-3.5 w-3.5" />}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3.5 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setCreateGroupOpen(false)}
+                    className="min-h-[42px] rounded-xl px-4 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingGroup || !groupTitle.trim() || selectedMemberIds.length === 0}
+                    className="flex min-h-[42px] items-center gap-2 rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {creatingGroup && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>Create Group</span>
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

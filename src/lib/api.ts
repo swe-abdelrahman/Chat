@@ -37,6 +37,7 @@ import type {
   GroupInviteItem,
   MessageItem,
   PeerUser,
+  ReplyPreview,
   UnsentArchiveRow,
   UserProfile,
   ViewOnceAdminRow,
@@ -65,7 +66,7 @@ function mapFirebaseAuthError(err: unknown, fallback: string): Error {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return new Error('Invalid email or password.');
+      return new Error('Invalid username, email, or password.');
     case 'auth/too-many-requests':
       return new Error('Too many attempts. Please wait a moment and try again.');
     case 'auth/user-disabled':
@@ -442,13 +443,30 @@ export const inboxApi = {
     }
   },
 
-  async loginWithEmail(rawEmail: string, password: string): Promise<{ user: UserProfile; isAdmin: boolean }> {
-    const email = rawEmail.trim();
-    if (!email || !password) {
-      throw new Error('Email and password are required.');
+  async loginWithEmail(rawIdentifier: string, password: string): Promise<{ user: UserProfile; isAdmin: boolean }> {
+    const trimmed = rawIdentifier.trim();
+    if (!trimmed || !password) {
+      throw new Error('Username or email and password are required.');
     }
+
+    let authEmail: string;
+    const withoutLeadingAt = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+    if (withoutLeadingAt.includes('@')) {
+      const cleanEmail = withoutLeadingAt.toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        throw new Error('Please enter a valid username or email address.');
+      }
+      authEmail = cleanEmail;
+    } else {
+      const cleanUsername = withoutLeadingAt.toLowerCase();
+      if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername)) {
+        throw new Error('Please enter a valid username (3–24 letters, numbers, or underscores) or email.');
+      }
+      authEmail = `${cleanUsername}@users.inbox.local`;
+    }
+
     try {
-      const cred = await signInWithEmailAndPassword(auth, email, password);
+      const cred = await signInWithEmailAndPassword(auth, authEmail, password);
       const profile = await fetchUserProfile(cred.user.uid);
       if (!profile) {
         throw new Error('Profile setup incomplete. Please finish setting up your username.');
@@ -465,21 +483,21 @@ export const inboxApi = {
   },
 
   async registerWithEmail(payload: {
-    email: string;
+    email?: string;
     username: string;
     displayName: string;
     password: string;
     confirmPassword: string;
     avatarUrl?: string | null;
   }): Promise<{ user: UserProfile; isAdmin: boolean }> {
-    const email = payload.email.trim().toLowerCase();
+    const optionalEmail = (payload.email || '').trim().toLowerCase();
     const username = payload.username.trim().toLowerCase();
     const displayName = payload.displayName.trim();
     const password = payload.password;
     const confirmPassword = payload.confirmPassword;
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new Error('Please enter a valid email address.');
+    if (optionalEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(optionalEmail) || optionalEmail.length > 254)) {
+      throw new Error('Please enter a valid email address or leave email blank.');
     }
     if (!/^[a-z0-9_]{3,24}$/.test(username)) {
       throw new Error('Username must be 3–24 characters using lowercase letters, numbers, or underscores.');
@@ -494,10 +512,24 @@ export const inboxApi = {
       throw new Error('Passwords do not match.');
     }
 
+    const authEmail = `${username}@users.inbox.local`;
+
     registrationInFlight = true;
     let createdAuthUser: User | null = null;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      let cred;
+      try {
+        cred = await createUserWithEmailAndPassword(auth, authEmail, password);
+      } catch (authErr: unknown) {
+        const code =
+          typeof authErr === 'object' && authErr !== null && 'code' in authErr
+            ? String((authErr as any).code)
+            : '';
+        if (code === 'auth/email-already-in-use') {
+          throw new Error('This username is already taken.');
+        }
+        throw authErr;
+      }
       createdAuthUser = cred.user;
 
       try {
@@ -532,7 +564,7 @@ export const inboxApi = {
           });
           tx.set(privateRef, {
             uid: cred.user.uid,
-            email,
+            email: optionalEmail || null,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -952,6 +984,7 @@ export const inboxApi = {
       media?: { uploadId: string; mimeType: string; mediaKind: 'image' | 'video'; byteSize: number } | null;
       isViewOnce?: boolean;
       participantIds?: string[];
+      replyTo?: ReplyPreview | null;
     }
   ): Promise<void> {
     const myUid = auth.currentUser?.uid;
@@ -962,6 +995,16 @@ export const inboxApi = {
     const isViewOnce = Boolean(payload.isViewOnce && media);
     if (!bodyText && !media) throw new Error('Message text or media attachment is required');
     if (bodyText && bodyText.length > 4000) throw new Error('Message exceeds 4,000 characters');
+
+    const sanitizedReplyTo: ReplyPreview | null = payload.replyTo
+      ? {
+          messageId: payload.replyTo.messageId,
+          senderId: payload.replyTo.senderId,
+          senderName: (payload.replyTo.senderName || 'User').trim().slice(0, 60) || 'User',
+          messageType: payload.replyTo.messageType,
+          preview: (payload.replyTo.preview || '').replace(/\s+/g, ' ').trim().slice(0, 140),
+        }
+      : null;
 
     const msgId = makeDocId();
     const messageType: 'text' | 'image' | 'video' = media ? media.mediaKind : 'text';
@@ -998,6 +1041,7 @@ export const inboxApi = {
       isUnsent: false,
       unsentAt: null,
       receiptStatus: 'sent',
+      replyTo: sanitizedReplyTo,
       createdAt: serverTimestamp(),
     });
 

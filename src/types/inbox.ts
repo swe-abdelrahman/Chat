@@ -57,6 +57,14 @@ export interface ViewOnceMeta {
   expiresAt: string | null;
 }
 
+export interface ReplyPreview {
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  messageType: 'text' | 'image' | 'video';
+  preview: string;
+}
+
 export interface MessageItem {
   id: string;
   conversationId: string;
@@ -69,6 +77,7 @@ export interface MessageItem {
   receiptStatus: 'sent' | 'delivered' | 'read';
   media: MessageMedia | null;
   viewOnce: ViewOnceMeta | null;
+  replyTo?: ReplyPreview | null;
 }
 
 export interface AdminOverviewData {

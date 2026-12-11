@@ -86,10 +86,13 @@ export function useRealtimeSync() {
       try {
         const profile = await fetchUserProfile(fbUser.uid);
         if (!profile) {
+          const emailPrefix = fbUser.email && !fbUser.email.endsWith('@users.inbox.local')
+            ? fbUser.email.split('@')[0]
+            : undefined;
           setPendingGoogleOnboarding({
             uid: fbUser.uid,
             email: fbUser.email || '',
-            suggestedDisplayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'User',
+            suggestedDisplayName: fbUser.displayName || emailPrefix || 'User',
             photoUrl: fbUser.photoURL ?? null,
           });
           setAuthReady(true);
@@ -438,21 +441,34 @@ export function useRealtimeSync() {
                     byteSize: Number(d.byteSize || 0),
                   }
                 : null,
-              viewOnce: d.isViewOnce
-                ? {
-                    status: d.viewOnceStatus || 'unopened',
-                    firstOpenedAt: d.firstOpenedAt ? tsToIso(d.firstOpenedAt) : null,
-                    expiresAt: d.expiresAt ? tsToIso(d.expiresAt) : null,
-                  }
-                : null,
-            };
-          })
-          .reverse();
+                viewOnce: d.isViewOnce
+                  ? {
+                      status: d.viewOnceStatus || 'unopened',
+                      firstOpenedAt: d.firstOpenedAt ? tsToIso(d.firstOpenedAt) : null,
+                      expiresAt: d.expiresAt ? tsToIso(d.expiresAt) : null,
+                    }
+                  : null,
+                replyTo: d.replyTo
+                  ? {
+                      messageId: String(d.replyTo.messageId || ''),
+                      senderId: String(d.replyTo.senderId || ''),
+                      senderName: String(d.replyTo.senderName || 'User'),
+                      messageType: d.replyTo.messageType || 'text',
+                      preview: String(d.replyTo.preview || ''),
+                    }
+                  : null,
+              };
+            })
+            .reverse();
 
         setConversationMessages(convId, items, snapshot.docs.length >= msgLimit);
 
         // Mark incoming unread messages read when viewing conversation
-        const hasUnread = items.some((m) => m.recipientId === myUid && m.receiptStatus !== 'read');
+        const hasUnread = items.some(
+          (m) =>
+            (m.recipientId === myUid || (m.recipientId === 'group' && m.senderId !== myUid)) &&
+            m.receiptStatus !== 'read'
+        );
         if (hasUnread) {
           void inboxApi.markConversationRead(convId, items);
         }
