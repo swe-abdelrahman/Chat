@@ -6,6 +6,7 @@ import { applyThemeClass, useAppStore } from './store/useAppStore';
 import { AuthScreen } from './components/AuthScreen';
 import { AdminLoginChoiceModal } from './components/AdminLoginChoiceModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { MessageAlertBanner } from './components/MessageAlertBanner';
 import { MessagingShell } from './components/MessagingShell';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ToastContainer } from './components/ToastContainer';
@@ -64,6 +65,7 @@ function AppShell() {
       )}
 
       {user && isAdmin && <AdminLoginChoiceModal />}
+      <MessageAlertBanner />
       <OfflineIndicator />
       <ToastContainer />
     </>

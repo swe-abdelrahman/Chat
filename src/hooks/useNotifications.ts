@@ -61,8 +61,8 @@ export function useNotifications() {
     if (perm !== 'granted') return false;
     return showBrowserNotification({
       title: 'INBOX Notifications Active',
-      body: 'You will receive alerts for new messages even while browsing other tabs.',
-      tag: 'inbox-test',
+      body: 'Strong chime, vibration, and top pop-down alerts are now active.',
+      tag: `inbox-test-${Date.now()}`,
     });
   }, [permission, requestAndEnable]);
 

@@ -9,6 +9,15 @@ export interface ToastMessage {
   onAction?: () => void;
 }
 
+export interface HeadsUpAlert {
+  id: string;
+  title: string;
+  body: string;
+  conversationId?: string | null;
+  avatarUrl?: string | null;
+  isGroup?: boolean;
+}
+
 interface AppState {
   authReady: boolean;
   needsOnboarding: boolean;
@@ -32,6 +41,7 @@ interface AppState {
   onlineMap: Record<string, { isOnline: boolean; lastSeenAt: string }>;
   typingMap: Record<string, Record<string, boolean>>;
   toasts: ToastMessage[];
+  headsUpAlerts: HeadsUpAlert[];
 
   setAuthReady: (ready: boolean) => void;
   setPendingGoogleOnboarding: (
@@ -56,6 +66,8 @@ interface AppState {
   setTyping: (conversationId: string, userId: string, isTyping: boolean) => void;
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   removeToast: (id: string) => void;
+  addHeadsUpAlert: (alert: Omit<HeadsUpAlert, 'id'>) => void;
+  dismissHeadsUpAlert: (id: string) => void;
   clearSession: () => void;
 }
 
@@ -101,6 +113,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   onlineMap: {},
   typingMap: {},
   toasts: [],
+  headsUpAlerts: [],
 
   setAuthReady: (authReady) => set({ authReady }),
 
@@ -196,6 +209,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeToast: (id) =>
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
+  addHeadsUpAlert: (alert) => {
+    const id = Math.random().toString(36).slice(2, 10);
+    set((s) => ({
+      headsUpAlerts: [...s.headsUpAlerts.slice(-1), { ...alert, id }],
+    }));
+    setTimeout(() => {
+      get().dismissHeadsUpAlert(id);
+    }, 5500);
+  },
+
+  dismissHeadsUpAlert: (id) =>
+    set((s) => ({ headsUpAlerts: s.headsUpAlerts.filter((a) => a.id !== id) })),
+
   clearSession: () =>
     set({
       needsOnboarding: false,
@@ -211,5 +237,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       messageLimits: {},
       hasMoreByConv: {},
       typingMap: {},
+      headsUpAlerts: [],
     }),
 }));

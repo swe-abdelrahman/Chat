@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useNotifications } from '../hooks/useNotifications';
 import { formatUserError, inboxApi, uploadAvatarFile } from '../lib/api';
+import { playMessagePing, triggerNotificationVibration } from '../lib/notifications';
 import { useAppStore } from '../store/useAppStore';
 import type { ConversationSummary, GroupInviteItem, PeerUser } from '../types/inbox';
 import { Avatar } from './Avatar';
@@ -62,6 +63,7 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
   const updateUser = useAppStore((s) => s.updateUser);
   const clearSession = useAppStore((s) => s.clearSession);
   const addToast = useAppStore((s) => s.addToast);
+  const addHeadsUpAlert = useAppStore((s) => s.addHeadsUpAlert);
 
   const queryClient = useQueryClient();
 
@@ -727,9 +729,15 @@ export function MessagingShell({ sendTyping }: MessagingShellProps) {
                     <button
                       type="button"
                       onClick={async () => {
+                        playMessagePing();
+                        triggerNotificationVibration();
+                        addHeadsUpAlert({
+                          title: 'INBOX Notifications Active',
+                          body: 'Strong chime, vibration, and top pop-down alerts are working!',
+                        });
                         const ok = await sendTestNotification();
                         if (!ok) {
-                          addToast({ title: 'Could not display test notification', variant: 'error' });
+                          addToast({ title: 'In-app banner shown; check browser permission for OS popup', variant: 'info' });
                         }
                       }}
                       className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#0B0E14] dark:text-slate-200 dark:hover:bg-slate-800"

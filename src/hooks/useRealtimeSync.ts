@@ -14,7 +14,12 @@ import {
 } from 'firebase/firestore';
 import { OperationType, auth, db, handleFirestoreError } from '../lib/firebase';
 import { checkIsAdmin, fetchUserProfile, inboxApi, isRegistrationInFlight, tsToIso } from '../lib/api';
-import { playMessagePing, showBrowserNotification } from '../lib/notifications';
+import {
+  initNotificationAudioUnlock,
+  playMessagePing,
+  showBrowserNotification,
+  triggerNotificationVibration,
+} from '../lib/notifications';
 import { useAppStore } from '../store/useAppStore';
 import type { ConversationSummary, GroupInviteItem, MessageItem, PeerUser } from '../types/inbox';
 
@@ -35,6 +40,7 @@ export function useRealtimeSync() {
   const setActiveConversationId = useAppStore((s) => s.setActiveConversationId);
   const clearSession = useAppStore((s) => s.clearSession);
   const addToast = useAppStore((s) => s.addToast);
+  const addHeadsUpAlert = useAppStore((s) => s.addHeadsUpAlert);
 
   const peerCacheRef = useRef<Map<string, PeerUser>>(new Map());
   const typingCooldownRef = useRef<number>(0);
@@ -69,6 +75,10 @@ export function useRealtimeSync() {
       navigator.serviceWorker.removeEventListener('message', handleSwMessage);
     };
   }, [setActiveConversationId]);
+
+  useEffect(() => {
+    return initNotificationAudioUnlock();
+  }, []);
 
   // 1. Auth Readiness Gate
   useEffect(() => {
@@ -314,14 +324,25 @@ export function useRealtimeSync() {
               ? c.unreadCount > prev.unreadCount
               : c.unreadCount > 0;
 
-            if (unreadIncreased && (!isTabFocused || c.id !== currentActiveId)) {
+            const currentMode = useAppStore.getState().activeMode;
+            const isViewingThisChat = isTabFocused && currentMode === 'chat' && c.id === currentActiveId;
+
+            if (unreadIncreased && !isViewingThisChat) {
               const title = c.type === 'group' ? (c.title || 'Group Chat') : c.peer.displayName;
               const body = c.lastMessagePreview || 'Sent you a message';
               playMessagePing();
+              triggerNotificationVibration();
+              addHeadsUpAlert({
+                title,
+                body,
+                conversationId: c.id,
+                avatarUrl: c.type === 'group' ? undefined : c.peer.avatarUrl,
+                isGroup: c.type === 'group',
+              });
               void showBrowserNotification({
                 title,
                 body,
-                tag: `conv-${c.id}`,
+                tag: `conv-${c.id}-${Date.now()}`,
                 conversationId: c.id,
                 onSelectConversation: setActiveConversationId,
               });
@@ -380,9 +401,12 @@ export function useRealtimeSync() {
         if (invitesBootedRef.current) {
           for (const inv of items) {
             if (!seenInviteIdsRef.current.has(inv.id)) {
-              addToast({
-                title: `${inv.inviterDisplayName} invited you to "${inv.groupTitle}"`,
-                variant: 'info',
+              playMessagePing();
+              triggerNotificationVibration();
+              addHeadsUpAlert({
+                title: `Group Invite · ${inv.groupTitle}`,
+                body: `${inv.inviterDisplayName} (@${inv.inviterUsername}) invited you to join`,
+                isGroup: true,
               });
               void showBrowserNotification({
                 title: 'Group Invitation',
